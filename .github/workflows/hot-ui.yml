@@ -1,0 +1,252 @@
+name: Hot-UI OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_version:
+        description: 'Номер версии Hot-UI (положительное целое число)'
+        type: string
+        required: true
+      description:
+        description: 'Описание изменений интерфейса'
+        type: string
+        required: true
+      channel:
+        description: 'Канал публикации'
+        type: choice
+        required: true
+        default: 'release'
+        options:
+          - release
+          - beta
+      min_app_code:
+        description: 'Минимальный versionCode APK'
+        type: string
+        required: false
+        default: '14'
+      max_app_code:
+        description: 'Максимальный versionCode APK'
+        type: string
+        required: false
+        default: '9999'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hot-ui-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  publish-hot-ui:
+    name: Build & Publish Hot-UI Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Validate inputs
+        shell: bash
+        env:
+          BUNDLE_VERSION: ${{ inputs.bundle_version }}
+          DESCRIPTION: ${{ inputs.description }}
+          MIN_APP_CODE: ${{ inputs.min_app_code }}
+          MAX_APP_CODE: ${{ inputs.max_app_code }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+
+          def require_pos_int(name, val):
+              v = val.strip()
+              if not re.fullmatch(r'\d+', v) or int(v) <= 0:
+                  print(f"::error::{name} must be a positive integer, got {val!r}")
+                  sys.exit(1)
+              return int(v)
+
+          require_pos_int("bundle_version", os.environ["BUNDLE_VERSION"])
+          min_code = require_pos_int("min_app_code", os.environ["MIN_APP_CODE"])
+          max_code = require_pos_int("max_app_code", os.environ["MAX_APP_CODE"])
+          if min_code > max_code:
+              print(f"::error::min_app_code ({min_code}) cannot exceed max_app_code ({max_code})")
+              sys.exit(1)
+          if not os.environ["DESCRIPTION"].strip():
+              print("::error::description must not be empty")
+              sys.exit(1)
+          print("Inputs validated.")
+          PY
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web-prototype/package-lock.json
+
+      - name: Build web-prototype
+        working-directory: web-prototype
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package Hot-UI zip
+        id: pack
+        shell: bash
+        env:
+          BUNDLE_VERSION: ${{ inputs.bundle_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 - <<'PY'
+          import hashlib, os, sys, zipfile
+
+          bundle_ver = os.environ["BUNDLE_VERSION"].strip()
+          dist_dir = "web-prototype/dist"
+          if not os.path.isfile(os.path.join(dist_dir, "index.html")):
+              print("::error::web-prototype/dist/index.html is missing after build")
+              sys.exit(1)
+
+          zip_name = f"ui-v{bundle_ver}.zip"
+          zip_path = os.path.join("out", zip_name)
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for root, dirs, files in os.walk(dist_dir):
+                  dirs.sort()
+                  for fname in sorted(files):
+                      full = os.path.join(root, fname)
+                      arcname = os.path.relpath(full, dist_dir).replace(os.sep, "/")
+                      zf.write(full, arcname)
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              if "index.html" not in zf.namelist():
+                  print("::error::index.html missing at archive root")
+                  sys.exit(1)
+
+          h = hashlib.sha256()
+          size = 0
+          with open(zip_path, "rb") as f:
+              for chunk in iter(lambda: f.read(65536), b""):
+                  h.update(chunk)
+                  size += len(chunk)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"zip_name={zip_name}\n")
+              out.write(f"sha256={h.hexdigest().lower()}\n")
+              out.write(f"size_bytes={size}\n")
+
+          print(f"Packaged {zip_name}: size={size} sha256={h.hexdigest().lower()}")
+          PY
+
+      - name: Fetch existing manifest.json & update hotUi block only
+        id: manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_RELEASES_REPO: ${{ github.repository }}
+          CHANNEL: ${{ inputs.channel }}
+          BUNDLE_VERSION: ${{ inputs.bundle_version }}
+          DESCRIPTION: ${{ inputs.description }}
+          MIN_APP_CODE: ${{ inputs.min_app_code }}
+          MAX_APP_CODE: ${{ inputs.max_app_code }}
+          ZIP_NAME: ${{ steps.pack.outputs.zip_name }}
+          ZIP_SHA256: ${{ steps.pack.outputs.sha256 }}
+          ZIP_SIZE: ${{ steps.pack.outputs.size_bytes }}
+        run: |
+          set -euo pipefail
+          mkdir -p prev
+
+          if [ "${CHANNEL}" = "release" ]; then
+            TARGET_TAG="$(gh release view --json tagName --jq '.tagName')"
+            BASE_URL="https://github.com/${GITHUB_RELEASES_REPO}/releases/latest/download"
+          elif [ "${CHANNEL}" = "beta" ]; then
+            TARGET_TAG="beta"
+            gh release view beta >/dev/null
+            BASE_URL="https://github.com/${GITHUB_RELEASES_REPO}/releases/download/beta"
+          else
+            echo "::error::Unsupported channel: ${CHANNEL}"
+            exit 1
+          fi
+
+          if [ -z "${TARGET_TAG}" ]; then
+            echo "::error::Could not resolve target release tag for channel '${CHANNEL}'"
+            exit 1
+          fi
+
+          echo "target_tag=${TARGET_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Downloading existing manifest.json from release '${TARGET_TAG}'..."
+          gh release download "${TARGET_TAG}" --pattern manifest.json --dir prev --clobber
+
+          export BASE_URL
+          python3 - <<'PY'
+          import json, os, sys
+
+          prev_path = "prev/manifest.json"
+          if not os.path.isfile(prev_path):
+              print("::error::Existing manifest.json not found on target release. Publish an APK release first.")
+              sys.exit(1)
+
+          with open(prev_path, "r", encoding="utf-8") as f:
+              prev = json.load(f)
+
+          apk_block = prev.get("apk")
+          if not isinstance(apk_block, dict) or not apk_block.get("url") or not apk_block.get("versionCode"):
+              print("::error::Existing manifest.json is missing a valid 'apk' block; refusing to overwrite.")
+              sys.exit(1)
+
+          bundle_ver = int(os.environ["BUNDLE_VERSION"].strip())
+          prev_hot = prev.get("hotUi")
+          if isinstance(prev_hot, dict):
+              prev_ver = int(prev_hot.get("bundleVersion") or 0)
+              if bundle_ver < prev_ver:
+                  print(f"::error::bundle_version ({bundle_ver}) is lower than existing hotUi.bundleVersion ({prev_ver}).")
+                  sys.exit(1)
+
+          updated = {
+              "schema": 1,
+              "apk": apk_block,
+              "hotUi": {
+                  "bundleVersion": bundle_ver,
+                  "minAppCode": int(os.environ["MIN_APP_CODE"].strip()),
+                  "maxAppCode": int(os.environ["MAX_APP_CODE"].strip()),
+                  "url": f"{os.environ['BASE_URL']}/{os.environ['ZIP_NAME']}",
+                  "sha256": os.environ["ZIP_SHA256"],
+                  "sizeBytes": int(os.environ["ZIP_SIZE"]),
+                  "description": os.environ["DESCRIPTION"].strip(),
+              },
+          }
+
+          with open("out/manifest.json", "w", encoding="utf-8") as f:
+              json.dump(updated, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write(f"### Hot-UI v{bundle_ver} → `{os.environ['CHANNEL']}`\n\n")
+                  sf.write(f"- Preserved `apk.versionName`: `{apk_block.get('versionName')}` (Epos-RE.apk untouched)\n")
+                  sf.write(f"- Bundle: `{os.environ['ZIP_NAME']}` (`{os.environ['ZIP_SIZE']}` bytes)\n")
+                  sf.write(f"- SHA-256: `{os.environ['ZIP_SHA256']}`\n")
+
+          print(json.dumps(updated, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Upload Hot-UI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: epos-re-hot-ui-v${{ inputs.bundle_version }}-${{ inputs.channel }}
+          if-no-files-found: error
+          path: |
+            out/ui-v*.zip
+            out/manifest.json
+
+      - name: Upload Hot-UI zip & updated manifest to existing release (Epos-RE.apk untouched)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ steps.manifest.outputs.target_tag }}
+          ZIP_NAME: ${{ steps.pack.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "${TARGET_TAG}" "out/${ZIP_NAME}" "out/manifest.json" --clobber
+          echo "Updated Hot-UI assets on release '${TARGET_TAG}' without modifying Epos-RE.apk."

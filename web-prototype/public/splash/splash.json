@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "version": 1,
+  "mode": "native",
+  "webEntry": "",
+  "bgColor": "#000424",
+  "bgImage": "splash/winter-bg.webp",
+  "bgGravity": "bottom",
+  "logoImage": "splash/bear-body.webp",
+  "logoWidthFraction": 0.295,
+  "logoMinWidthDp": 112,
+  "logoMaxWidthDp": 152,
+  "logoTopFraction": 0.285,
+  "logoGapTitleDp": 18,
+  "titleImage": "splash/wordmark.webp",
+  "titleImageWidthFraction": 0.288,
+  "titleImageMinWidthDp": 108,
+  "titleImageMaxWidthDp": 148,
+  "title": "ЭПОС",
+  "titleColor": "#FFFFFF",
+  "titleSizeSp": 32,
+  "titleLetterSpacing": 0.08,
+  "subtitle": "",
+  "subtitleColor": "#A8C7FA",
+  "subtitleSizeSp": 13.5,
+  "wifi": {
+    "enabled": true,
+    "layers": [
+      "splash/wifi-arc-1.webp",
+      "splash/wifi-arc-2.webp",
+      "splash/wifi-arc-3.webp"
+    ],
+    "cycleMs": 1600,
+    "glowColor": "#00E5C8"
+  },
+  "snow": {
+    "enabled": true,
+    "count": 58,
+    "minRadiusDp": 0.7,
+    "maxRadiusDp": 2.3,
+    "speed": 1.0,
+    "drift": 1.0,
+    "opacity": 0.75,
+    "color": "#FFFFFF"
+  },
+  "minDisplayMs": 1550,
+  "maxHoldMs": 4500,
+  "exit": {
+    "durationMs": 520,
+    "scaleTo": 1.045
+  }
+}

@@ -1,0 +1,1255 @@
+/* =========================================================================
+   НОВОГОДНЕЕ ОФОРМЛЕНИЕ ЭПОС — карточка даты и недели (из EPOS-Bear.zip)
+   - 8-слойный SVG мишка + анимации чтения/моргания/шарфа/книги/прыжка
+   - Палитры: Кобальт (blue), Шалфей (sage/mint), Терракота (terracotta/peach),
+     Лаванда (violet) × Тёмная (луна и звёзды) / Светлая (солнце)
+   - «Небесный Восток»: 8-слойный заснеженный домик-пагода + фонарики + салют + 37 снежинок
+   - Изменения строго ограничены .ny-hero-card
+   ========================================================================= */
+
+@font-face {
+  font-family: 'NyBearNum';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-flex.woff2') format('woff2');
+}
+
+/* ---------- Root card container & default (Dark Cobalt) tokens ---------- */
+.ny-hero-card {
+  --ny-spring: cubic-bezier(.2, .95, .26, 1.13);
+  --ny-ease: cubic-bezier(.2, 0, 0, 1);
+  --ny-tint: 0deg;
+
+  /* Dark Cobalt defaults */
+  --ny-primary: #abcaff;
+  --ny-on-primary: #0c2d56;
+  --ny-container: #2c4368;
+  --ny-on-container: #d8e6ff;
+
+  --ny-hero-ink: #f8faff;
+  --ny-hero-muted: #dfebff;
+  --ny-hero-accent: var(--ny-primary);
+  --ny-hero-on: var(--ny-on-primary);
+  --ny-hero-glass: rgba(210, 229, 255, 0.12);
+  --ny-status-icon: #b3dcff;
+  --ny-text-shadow: 0 2px 10px rgba(13, 25, 56, 0.42);
+  --ny-muted-shadow: 0 1px 8px rgba(14, 25, 54, 0.48);
+
+  /* Dark Winter Landscape tokens (exact card-spec.json) */
+  --ny-base-sky: #253e70;
+  --ny-sky-1: #1c336d;
+  --ny-sky-2: #466bc5;
+  --ny-sky-3: #93a7ec;
+  --ny-sky-4: #f5afc5;
+  --ny-glow: #f5d5ff;
+  --ny-cloud: #bfc6ff43;
+  --ny-mountain: #7189d2;
+  --ny-mountain-shadow: #516db9;
+  --ny-ice: #bccdfb;
+  --ny-mid-ridge: #5476ca;
+  --ny-forest: #395caa;
+  --ny-bank: #7b9bec;
+  --ny-near-ridge: #395bb0;
+  --ny-valley: #b2c8ff;
+  --ny-tree: #2a529c;
+  --ny-tree-snow: #7498eb;
+  --ny-pine: #152f67;
+  --ny-pine-snow: #436dc6;
+  --ny-hill-1: #4269c0;
+  --ny-hill-2: #bddbff;
+  --ny-hill-3: #829cec;
+  --ny-drift-1: #90b3ff;
+  --ny-drift-2: #517ad0;
+  --ny-front: #3055a4;
+
+  --ny-gap: 4px;
+
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 27px;
+  background: var(--ny-container);
+  color: var(--ny-hero-ink);
+  font-family: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  padding: 0 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 8px 24px rgba(8, 16, 36, 0.24);
+  contain: layout style paint;
+  transition: background-color 260ms var(--ny-ease), color 260ms var(--ny-ease), border-color 260ms var(--ny-ease);
+}
+
+.ny-hero-card--compact {
+  border-radius: 23px;
+  padding: 0 10px 12px;
+}
+
+/* ---------- EPOS Seed Palettes: DARK ---------- */
+.app-device.theme-pixel[data-px-seed='blue'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 0deg;
+  --ny-primary: #abcaff;
+  --ny-on-primary: #0c2d56;
+  --ny-container: #2c4368;
+  --ny-on-container: #d8e6ff;
+}
+
+.app-device.theme-pixel[data-px-seed='sage'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: -53deg;
+  --ny-primary: #93e1cc;
+  --ny-on-primary: #00382e;
+  --ny-container: #134d43;
+  --ny-on-container: #bbf6e5;
+}
+
+.app-device.theme-pixel[data-px-seed='terracotta'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 160deg;
+  --ny-primary: #ffbe9b;
+  --ny-on-primary: #552009;
+  --ny-container: #633b29;
+  --ny-on-container: #ffdeca;
+}
+
+.app-device.theme-pixel[data-px-seed='violet'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 37deg;
+  --ny-primary: #cfbaff;
+  --ny-on-primary: #351c68;
+  --ny-container: #493570;
+  --ny-on-container: #ecddff;
+}
+
+/* ---------- LIGHT THEME (Pixel) ---------- */
+.app-device.is-light .ny-hero-card:not(.ny-hero-card--guofeng):not(.ny-hero-card--force-dark) {
+  --ny-primary: #315e9d;
+  --ny-on-primary: #ffffff;
+  --ny-container: #cee1ff;
+  --ny-on-container: #103763;
+
+  --ny-hero-ink: #102e53;
+  --ny-hero-muted: #203d61;
+  --ny-hero-glass: rgba(255, 255, 255, 0.44);
+  --ny-status-icon: var(--ny-primary);
+  --ny-text-shadow: none;
+  --ny-muted-shadow: none;
+
+  /* Light Winter Landscape tokens (exact card-spec.json) */
+  --ny-base-sky: #d0e4ff;
+  --ny-sky-1: #90c3ff;
+  --ny-sky-2: #b8d7ff;
+  --ny-sky-3: #fff0db;
+  --ny-sky-4: #fff7e3;
+  --ny-glow: #fff8db;
+  --ny-cloud: #ffffff99;
+  --ny-mountain: #a4bded;
+  --ny-mountain-shadow: #86a7e2;
+  --ny-ice: #f6ffff;
+  --ny-mid-ridge: #86ade5;
+  --ny-forest: #668ed1;
+  --ny-bank: #d1e3ff;
+  --ny-near-ridge: #82aae3;
+  --ny-valley: #ffffff;
+  --ny-tree: #537bb8;
+  --ny-tree-snow: #d2e9ff;
+  --ny-pine: #365da1;
+  --ny-pine-snow: #94bcff;
+  --ny-hill-1: #97bbfd;
+  --ny-hill-2: #ffffff;
+  --ny-hill-3: #daf2ff;
+  --ny-drift-1: #eff9ff;
+  --ny-drift-2: #95bdf4;
+  --ny-front: #81a9eb;
+
+  box-shadow: 0 6px 20px rgba(24, 48, 92, 0.12);
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='blue'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 0deg;
+  --ny-primary: #315e9d;
+  --ny-on-primary: #ffffff;
+  --ny-container: #cee1ff;
+  --ny-on-container: #103763;
+  --ny-hero-ink: #102e53;
+  --ny-hero-muted: #203d61;
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='sage'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: -53deg;
+  --ny-primary: #136754;
+  --ny-on-primary: #ffffff;
+  --ny-container: #bef2e3;
+  --ny-on-container: #134d43;
+  --ny-hero-ink: var(--ny-on-container);
+  --ny-hero-muted: var(--ny-on-container);
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='terracotta'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 160deg;
+  --ny-primary: #914c24;
+  --ny-on-primary: #ffffff;
+  --ny-container: #ffddc7;
+  --ny-on-container: #542c13;
+  --ny-hero-ink: var(--ny-on-container);
+  --ny-hero-muted: var(--ny-on-container);
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='violet'] .ny-hero-card:not(.ny-hero-card--guofeng) {
+  --ny-tint: 37deg;
+  --ny-primary: #69489e;
+  --ny-on-primary: #ffffff;
+  --ny-container: #e7ddff;
+  --ny-on-container: #361d69;
+  --ny-hero-ink: var(--ny-on-container);
+  --ny-hero-muted: var(--ny-on-container);
+}
+
+/* Toggle moon/stars vs sun strictly based on light/dark */
+.app-device.is-light .ny-hero-card:not(.ny-hero-card--guofeng):not(.ny-hero-card--force-dark) .ny-b-sky-dust,
+.app-device.is-light .ny-hero-card:not(.ny-hero-card--guofeng):not(.ny-hero-card--force-dark) .ny-b-night-only,
+.app-device.is-light .ny-hero-card:not(.ny-hero-card--guofeng):not(.ny-hero-card--force-dark) .ny-b-shooting-star {
+  display: none;
+}
+
+.app-device.is-light .ny-hero-card:not(.ny-hero-card--guofeng):not(.ny-hero-card--force-dark) .ny-b-day-only {
+  display: inline;
+}
+
+.ny-b-day-only {
+  display: none;
+}
+
+/* ---------- Animated Winter Scene Backdrop (exact EPOS-Bear.zip) ---------- */
+.ny-b-winter {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ny-b-winter::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: var(--ny-base-sky);
+  filter: hue-rotate(var(--ny-tint));
+  transition: background-color 300ms var(--ny-ease), filter 380ms var(--ny-ease);
+}
+
+.ny-b-winter::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    var(--ny-base-sky) 8%,
+    color-mix(in srgb, var(--ny-base-sky) 94%, transparent) 36%,
+    color-mix(in srgb, var(--ny-base-sky) 76%, transparent) 49%,
+    transparent 66%
+  );
+  filter: hue-rotate(var(--ny-tint));
+  transition: filter 380ms var(--ny-ease);
+}
+
+.ny-b-scene-canvas {
+  position: absolute;
+  right: -55px;
+  top: 0;
+  bottom: auto;
+  height: calc(100% - 68px);
+  aspect-ratio: 790 / 280;
+  mask-image: linear-gradient(black 74%, transparent 99%);
+  -webkit-mask-image: linear-gradient(black 74%, transparent 99%);
+  pointer-events: none;
+}
+
+.ny-b-scene-canvas::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--ny-base-sky), transparent 40%);
+  filter: hue-rotate(var(--ny-tint));
+  transition: filter 380ms var(--ny-ease);
+}
+
+.ny-b-backdrop {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: hue-rotate(var(--ny-tint));
+  transition: filter 380ms var(--ny-ease);
+}
+
+/* Mobile cabin position from responsive.css (<=530px) */
+.ny-b-cabin {
+  transform: translate(382px, 164px) scale(0.8);
+}
+
+.ny-b-ridge-pine {
+  display: none;
+}
+
+/* Day-change parallax (exact card-spec.json formulas) */
+.ny-b-orbit,
+.ny-b-distant,
+.ny-b-nearby,
+.ny-b-bear-touch {
+  transition: transform 860ms var(--ny-spring);
+}
+
+.ny-b-orbit {
+  transform: translate(calc(26px + var(--ny-shift, 0) * -4px), calc(var(--ny-shift, 0) * -2px));
+  filter: hue-rotate(calc(-1 * var(--ny-tint)));
+}
+
+.ny-b-distant {
+  transform: translateX(calc(var(--ny-shift, 0) * 4px));
+}
+
+.ny-b-nearby {
+  transform: translateX(calc(var(--ny-shift, 0) * 2px));
+}
+
+.ny-b-lit-window {
+  filter: drop-shadow(0 0 4px #ffb74c);
+}
+
+.ny-b-glint,
+.ny-b-clouds,
+.ny-b-smoke,
+.ny-b-shooting-star {
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.ny-b-glint {
+  animation: ny-b-glint 3.9s ease-in-out infinite;
+}
+
+.ny-b-clouds {
+  animation: ny-b-clouds 19s ease-in-out infinite alternate;
+}
+
+.ny-b-smoke {
+  animation: ny-b-smoke 4s ease-out infinite;
+}
+
+.ny-b-shooting-star {
+  opacity: 0;
+  animation: ny-b-meteor 16s 2.7s ease-out infinite;
+}
+
+/* ---------- 8-Layer Articulated Bear (NEVER hue-rotated!) ---------- */
+.ny-b-bear-touch {
+  display: block;
+  pointer-events: auto;
+  position: absolute;
+  bottom: 13%;
+  width: 25%;
+  right: 19%;
+  z-index: 2;
+  border-radius: 50%;
+  line-height: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transform: translateX(calc(var(--ny-shift, 0) * -1px));
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ny-b-bear-touch:active {
+  transform: translateX(calc(var(--ny-shift, 0) * -1px)) scale(0.97) !important;
+}
+
+.ny-b-reader {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+  user-select: none;
+  pointer-events: none;
+}
+
+.ny-b-head,
+.ny-b-book,
+.ny-b-scarf-tail,
+.ny-b-eyes {
+  transform-box: fill-box;
+}
+
+.ny-b-head {
+  transform-origin: 50% 98%;
+  animation: ny-b-read 6s ease-in-out infinite;
+}
+
+.ny-b-eyes {
+  transform-origin: 50% 50%;
+  animation: ny-b-blink 5.3s linear infinite;
+}
+
+.ny-b-scarf-tail {
+  transform-origin: 5% 25%;
+  animation: ny-b-breeze 3.7s ease-in-out infinite;
+}
+
+.ny-b-book {
+  transform-origin: center;
+  animation: ny-b-hold 6s ease-in-out infinite;
+}
+
+.ny-b-greeting {
+  display: block;
+  width: 17%;
+  position: absolute;
+  right: 2%;
+  top: 9%;
+  opacity: 0;
+  transform: scale(0);
+  pointer-events: none;
+}
+
+.ny-b-bear-touch.is-waving .ny-b-greeting {
+  animation: ny-b-love 1.58s var(--ny-spring) both;
+}
+
+.ny-b-bear-touch.is-waving .ny-b-reader {
+  animation: ny-b-hop 1.4s var(--ny-spring);
+  transform-origin: 50% 100%;
+}
+
+.ny-b-bear-touch.is-waving .ny-b-eyes {
+  animation: ny-b-smile 1.5s ease both;
+}
+
+.ny-b-bear-touch.is-waving .ny-b-head {
+  animation: ny-b-greet 1.5s ease-in-out;
+}
+
+/* ---------- 37 Falling Snowflakes (exact card-spec.json) ---------- */
+.ny-b-flakes {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent 2%, black 46%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 2%, black 46%);
+}
+
+.ny-b-flakes > i {
+  display: block;
+  position: absolute;
+  top: -8px;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  background: #ffffff;
+  will-change: transform, opacity;
+  animation: ny-b-fall linear infinite;
+}
+
+.ny-b-flakes > i.is-gold {
+  background: #f6dc9d;
+}
+
+/* ---------- Left Date / Status / Wave Progress Content ---------- */
+.ny-hero-content {
+  position: relative;
+  z-index: 4;
+  min-height: 147px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  margin-left: 7px;
+  padding: 6px 0 9px;
+  max-width: 57%;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.ny-hero-content > * {
+  pointer-events: auto;
+}
+
+.ny-hero-card--compact .ny-hero-content {
+  min-height: 136px;
+  padding: 6px 0 8px;
+}
+
+.ny-date-kicker {
+  display: block;
+  margin-bottom: 1px;
+  color: var(--ny-hero-muted);
+  font-size: 12.96px;
+  font-weight: 530;
+  line-height: 1.35;
+  letter-spacing: -0.018em;
+  text-shadow: var(--ny-muted-shadow);
+  white-space: nowrap;
+}
+
+.ny-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  color: var(--ny-hero-ink);
+  text-align: left;
+  cursor: pointer;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ny-date-trigger:active {
+  opacity: 0.78;
+}
+
+.ny-date-title {
+  font-family: 'Onest', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: clamp(22px, 6.7vw, 26.1px);
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -0.038em;
+  color: var(--ny-hero-ink);
+  text-shadow: var(--ny-text-shadow);
+  white-space: nowrap;
+  animation: ny-date-in 320ms var(--ny-spring) both;
+}
+
+.ny-hero-card--compact .ny-date-title {
+  font-size: clamp(20.5px, 6vw, 23.5px);
+}
+
+.ny-date-chevron {
+  color: var(--ny-hero-ink);
+  opacity: 0.88;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 2px;
+  flex-shrink: 0;
+  transition: transform 280ms var(--ny-spring);
+}
+
+.ny-date-trigger:hover .ny-date-chevron {
+  transform: translateY(2px);
+}
+
+.ny-b-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  flex: none;
+}
+
+.ny-b-icon > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ny-status-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 0;
+  margin: 2px 0 0;
+  border: 0;
+  background: none;
+  color: var(--ny-hero-muted);
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ny-status-btn:active {
+  opacity: 0.82;
+}
+
+.ny-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 480;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--ny-hero-muted);
+  text-shadow: var(--ny-muted-shadow);
+}
+
+.ny-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ny-check-circle {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ny-status-icon);
+  color: var(--ny-on-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ny-check-circle.is-live {
+  background: #6ee7b7;
+  color: #064e3b;
+}
+
+.ny-check-circle.is-break {
+  background: #fcd34d;
+  color: #451a03;
+}
+
+.ny-check-circle.is-progress {
+  background: color-mix(in srgb, var(--ny-primary) 28%, transparent);
+  border: 1.5px solid var(--ny-primary);
+  color: var(--ny-hero-ink);
+}
+
+.ny-check-circle.is-rest {
+  background: transparent;
+  color: var(--ny-status-icon);
+}
+
+/* Exact 7-loop Wavy Progress Indicator (art/wave.svg) */
+.ny-b-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--ny-hero-muted);
+  text-shadow: var(--ny-muted-shadow);
+}
+
+.ny-b-wavy {
+  display: block;
+  width: 97px;
+  height: 9px;
+  color: var(--ny-hero-accent);
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.ny-b-wavy-clip {
+  transition: width 520ms var(--ny-spring);
+}
+
+.ny-b-progress strong {
+  font-size: 12.4px;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-today-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  margin-top: 5px;
+  padding: 3px 13px;
+  border-radius: 999px;
+  background: var(--ny-hero-glass);
+  border: 0;
+  color: var(--ny-hero-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 200ms var(--ny-ease), transform 140ms var(--ny-ease);
+}
+
+.ny-today-chip:active {
+  transform: scale(0.95);
+}
+
+/* ---------- Week Row & Spring-Sliding Active Day Pill ---------- */
+.ny-week-band {
+  position: relative;
+  z-index: 4;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.ny-week-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 4px;
+}
+
+.ny-week-arrow {
+  width: 24px;
+  height: 46px;
+  justify-self: center;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ny-hero-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 180ms var(--ny-ease), transform 140ms var(--ny-ease);
+}
+
+.ny-week-arrow:active {
+  background: color-mix(in srgb, var(--ny-hero-ink) 14%, transparent);
+  transform: scale(0.9);
+}
+
+.ny-week-grid {
+  position: relative;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--ny-gap);
+  isolation: isolate;
+}
+
+.ny-day-active-pill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc((100% - var(--ny-gap) * 6) / 7);
+  border-radius: 999px;
+  background: var(--ny-hero-accent);
+  transform: translate3d(calc(var(--ny-pill-idx, 0) * (100% + var(--ny-gap))), 0, 0);
+  transition: transform 400ms var(--ny-spring), background-color 240ms var(--ny-ease);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.ny-day-pill {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 65px;
+  min-width: 0;
+  padding: 8px 0 6px;
+  border-radius: 999px;
+  background: var(--ny-hero-glass);
+  color: var(--ny-hero-ink);
+  border: 0;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background-color 200ms var(--ny-ease), color 200ms var(--ny-ease), transform 130ms var(--ny-ease);
+}
+
+.ny-day-pill:active {
+  transform: scale(0.95);
+}
+
+.ny-day-pill.is-today:not(.is-active) {
+  outline: 1.5px solid var(--ny-hero-muted);
+  outline-offset: -1.5px;
+}
+
+.ny-day-pill.is-active {
+  background: transparent;
+  color: var(--ny-hero-on);
+}
+
+.ny-day-dow {
+  font-size: 12.6px;
+  font-weight: 520;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  opacity: 0.86;
+}
+
+.ny-day-pill.is-active .ny-day-dow {
+  opacity: 1;
+  font-weight: 620;
+}
+
+.ny-day-num {
+  font-family: 'NyBearNum', 'Onest', system-ui, sans-serif;
+  font-size: 18.24px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-day-dots {
+  display: grid;
+  place-items: center;
+  height: 5px;
+  margin-top: 2px;
+  line-height: 0;
+}
+
+.ny-day-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+.ny-day-pill.is-active .ny-day-dot {
+  opacity: 1;
+}
+
+.ny-day-dot.is-grade {
+  background: #00d4ff;
+  opacity: 1;
+}
+
+/* ---------- Narrow screens (<=385px / <=355px, matching responsive.css) ---------- */
+@media (max-width: 385px) {
+  .ny-hero-card {
+    --ny-gap: 3px;
+    padding-inline: 10px;
+  }
+  .ny-hero-content {
+    min-height: 138px;
+    margin-left: 3px;
+  }
+  .ny-date-title {
+    font-size: 23.5px;
+  }
+  .ny-status-row {
+    font-size: 12.1px;
+  }
+  .ny-b-wavy {
+    width: 82px;
+  }
+  .ny-b-progress strong {
+    font-size: 11.6px;
+  }
+  .ny-day-num {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 355px) {
+  .ny-week-row {
+    display: flex;
+  }
+  .ny-week-arrow {
+    display: none;
+  }
+  .ny-week-grid {
+    width: 100%;
+  }
+  .ny-b-cabin {
+    display: none;
+  }
+  .ny-date-title {
+    font-size: 21px;
+  }
+  .ny-b-wavy {
+    width: 72px;
+  }
+}
+
+/* =========================================================================
+   НЕБЕСНЫЙ ВОСТОК (Guofeng) — заснеженный домик-пагода (без hue-rotate!)
+   ========================================================================= */
+.ny-hero-card--guofeng {
+  --ny-primary: #f6dc9d;
+  --ny-on-primary: #08153e;
+  --ny-container: #08153e;
+  --ny-on-container: #fff4d2;
+  --ny-hero-ink: #fff9eb;
+  --ny-hero-muted: #dbe8ff;
+  --ny-hero-accent: #f0cf80;
+  --ny-hero-on: #08153e;
+  --ny-hero-glass: rgba(27, 44, 140, 0.36);
+  --ny-status-icon: #e8c872;
+  --ny-text-shadow: 0 2px 10px rgba(2, 0, 36, 0.72);
+  --ny-muted-shadow: 0 1px 8px rgba(2, 0, 36, 0.65);
+
+  border-radius: 18px;
+  background: #08153e;
+  border: 1.5px solid #e8c872;
+  box-shadow: 0 10px 26px rgba(2, 0, 36, 0.62), inset 0 0 0 1px rgba(246, 220, 157, 0.24);
+}
+
+.ny-gf-winter::before {
+  background: #051136;
+  filter: none;
+}
+
+.ny-gf-winter::after {
+  background: linear-gradient(
+    90deg,
+    #051136 6%,
+    rgba(5, 17, 54, 0.90) 32%,
+    rgba(5, 17, 54, 0.56) 46%,
+    transparent 64%
+  );
+  filter: none;
+}
+
+.ny-gf-winter .ny-b-scene-canvas::after {
+  background: linear-gradient(90deg, #051136, transparent 42%);
+  filter: none;
+}
+
+.ny-gf-backdrop {
+  filter: none !important;
+}
+
+.ny-gf-winter .ny-b-orbit {
+  filter: none !important;
+}
+
+.ny-hero-card--guofeng .ny-check-circle:not(.is-live):not(.is-break):not(.is-rest) {
+  background: linear-gradient(145deg, #f6dc9d 0%, #d9b05b 100%);
+  color: #08153e;
+}
+
+.ny-hero-card--guofeng .ny-day-active-pill {
+  background: linear-gradient(180deg, #f6dc9d 0%, #dfb760 100%);
+  box-shadow: 0 3px 12px rgba(232, 200, 114, 0.3);
+}
+
+.ny-hero-card--guofeng .ny-day-pill {
+  border: 1px solid rgba(232, 200, 114, 0.22);
+}
+
+.ny-hero-card--guofeng .ny-day-pill.is-active {
+  border-color: transparent;
+}
+
+.ny-hero-card--guofeng .ny-day-pill.is-today:not(.is-active) {
+  outline: none;
+  border-color: rgba(0, 212, 255, 0.72);
+  background: rgba(27, 44, 193, 0.44);
+}
+
+.ny-hero-card--guofeng .ny-day-dot {
+  background: rgba(246, 220, 157, 0.9);
+}
+
+.ny-hero-card--guofeng .ny-day-pill.is-active .ny-day-dot {
+  background: #08153e;
+}
+
+.ny-hero-card--guofeng .ny-day-dot.is-grade {
+  background: #00d4ff;
+}
+
+.ny-hero-card--guofeng .ny-day-pill.is-active .ny-day-dot.is-grade {
+  background: #0e347e;
+}
+
+.ny-hero-card--guofeng .ny-week-arrow {
+  color: #f6dc9d;
+}
+
+.ny-hero-card--guofeng .ny-today-chip {
+  background: rgba(9, 21, 64, 0.62);
+  border: 1px solid rgba(232, 200, 114, 0.48);
+  color: #f6dc9d;
+}
+
+/* Articulated Guofeng Snowy Pavilion House */
+.ny-gf-house-touch {
+  width: 28.5%;
+  right: 17%;
+  bottom: 12%;
+  border-radius: 20px;
+}
+
+.ny-gf-house {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ny-gf-smoke {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: ny-gf-smoke 4.4s ease-out infinite;
+}
+
+.ny-gf-windows {
+  animation: ny-gf-hearth 4.5s ease-in-out infinite;
+}
+
+.ny-gf-lantern-l {
+  transform-box: view-box;
+  transform-origin: 42px 136px;
+  animation: ny-gf-sway-l 3.7s ease-in-out infinite;
+}
+
+.ny-gf-lantern-r {
+  transform-box: view-box;
+  transform-origin: 218px 136px;
+  animation: ny-gf-sway-r 3.7s ease-in-out infinite;
+}
+
+.ny-gf-firework {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: ny-gf-firework 7.6s ease-out infinite;
+}
+
+.ny-gf-greeting {
+  width: 16%;
+  right: 2%;
+  top: 4%;
+}
+
+/* Tap-to-greet on Guofeng house (1650 ms, exact bear parity) */
+.ny-gf-house-touch.is-waving .ny-gf-house {
+  animation: ny-b-hop 1.4s var(--ny-spring);
+  transform-origin: 50% 100%;
+}
+
+.ny-gf-house-touch.is-waving .ny-gf-lantern-l {
+  animation: ny-gf-lantern-greet-l 1.5s ease-in-out;
+}
+
+.ny-gf-house-touch.is-waving .ny-gf-lantern-r {
+  animation: ny-gf-lantern-greet-r 1.5s ease-in-out;
+}
+
+.ny-gf-house-touch.is-waving .ny-gf-windows {
+  animation: ny-gf-hearth-greet 1.5s ease-in-out;
+}
+
+.ny-gf-house-touch.is-waving .ny-gf-greeting {
+  animation: ny-b-love 1.58s var(--ny-spring) both;
+}
+
+/* Subtle festive holiday lantern warmth on Guofeng topbar when New Year mode is ON */
+.app-device.theme-guofeng.is-ny-guofeng .gf-topbar {
+  box-shadow: 0 8px 24px rgba(2, 0, 36, 0.56), inset 0 -1px 0 rgba(246, 220, 157, 0.42);
+}
+
+.app-device.theme-guofeng.is-ny-guofeng .gf-anim-lantern-l,
+.app-device.theme-guofeng.is-ny-guofeng .gf-anim-lantern-r {
+  filter: drop-shadow(0 0 8px rgba(255, 138, 76, 0.48));
+}
+
+/* ---------- Settings Switch for Guofeng ---------- */
+.ny-simple-switch {
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  padding: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  background: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.ny-simple-switch.is-checked {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.ny-simple-switch-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+.ny-simple-switch.is-checked .ny-simple-switch-thumb {
+  transform: translate3d(20px, 0, 0);
+}
+
+/* ---------- Exact Keyframes from EPOS-Bear.zip ---------- */
+@keyframes ny-date-in {
+  from {
+    opacity: 0.72;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ny-b-glint {
+  0%, 100% { opacity: 0.3; scale: 0.8; }
+  48% { opacity: 1; scale: 1.18; }
+}
+
+@keyframes ny-b-clouds {
+  0% { transform: translateX(-18px); }
+  100% { transform: translateX(24px); }
+}
+
+@keyframes ny-b-smoke {
+  0% { opacity: 0; transform: translate(0, 8px) scale(0.8); }
+  30% { opacity: 0.62; }
+  100% { opacity: 0; transform: translate(-5px, -12px) scale(1.15); }
+}
+
+@keyframes ny-b-meteor {
+  0% { opacity: 0; transform: translate(116px, -40px); }
+  1% { opacity: 0.8; }
+  5%, 100% { opacity: 0; transform: translate(-165px, 58px); }
+}
+
+@keyframes ny-b-read {
+  0%, 100% { transform: translateY(1px) rotate(1.8deg); }
+  40% { transform: translateY(-1px) rotate(-2.5deg); }
+  70% { transform: translateY(1px) rotate(-1.6deg); }
+}
+
+@keyframes ny-b-blink {
+  0%, 11%, 14%, 74%, 77%, 100% { transform: scaleY(1); }
+  12.5%, 75.5% { transform: scaleY(0.06); }
+}
+
+@keyframes ny-b-breeze {
+  0%, 100% { transform: rotate(6deg); }
+  40% { transform: rotate(-6deg); }
+  55% { transform: rotate(-2deg); }
+  70% { transform: rotate(-5deg); }
+}
+
+@keyframes ny-b-hold {
+  0%, 100% { transform: translateY(-1px); }
+  50% { transform: translateY(2px) rotate(-1.4deg); }
+}
+
+@keyframes ny-b-love {
+  0% { transform: translate(-12px, 15px) rotate(-6deg) scale(0.05); opacity: 0; }
+  30%, 55% { opacity: 1; transform: translate(0, -5px) rotate(12deg) scale(1); }
+  100% { opacity: 0; transform: translate(3px, -28px) rotate(-6deg) scale(0.45); }
+}
+
+@keyframes ny-b-hop {
+  0%, 90%, 100% { transform: translateY(0); }
+  15% { transform: scale(1.02, 0.94); }
+  35% { transform: translateY(-8px) scale(0.98, 1.03); }
+  50% { transform: translateY(0) scale(1.03, 0.97); }
+  65% { transform: translateY(-3px) scale(1); }
+}
+
+@keyframes ny-b-smile {
+  20%, 73% { transform: scaleY(0.32); }
+}
+
+@keyframes ny-b-greet {
+  25%, 60% { transform: translateY(-1px) rotate(9deg); }
+}
+
+@keyframes ny-b-fall {
+  0% { opacity: 0; transform: translate(7px, 0); }
+  17%, 70% { opacity: 0.82; }
+  90% { opacity: 0; }
+  100% { opacity: 0; transform: translate(-55px, 310px); }
+}
+
+/* Guofeng House Keyframes */
+@keyframes ny-gf-smoke {
+  0% { opacity: 0; transform: translate(0, 8px) scale(0.78); }
+  30% { opacity: 0.56; }
+  100% { opacity: 0; transform: translate(-8px, -16px) scale(1.18); }
+}
+
+@keyframes ny-gf-hearth {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 190, 92, 0.45)); opacity: 0.92; }
+  50% { filter: drop-shadow(0 0 7px rgba(255, 206, 112, 0.82)); opacity: 1; }
+}
+
+@keyframes ny-gf-hearth-greet {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(255, 190, 92, 0.5)); }
+  35%, 65% { filter: drop-shadow(0 0 12px rgba(255, 224, 140, 1)); }
+}
+
+@keyframes ny-gf-sway-l {
+  0%, 100% { transform: rotate(5deg); }
+  50% { transform: rotate(-5.5deg); }
+}
+
+@keyframes ny-gf-sway-r {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(5.5deg); }
+}
+
+@keyframes ny-gf-lantern-greet-l {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(15deg); }
+  45% { transform: rotate(-12deg); }
+  70% { transform: rotate(8deg); }
+  88% { transform: rotate(-4deg); }
+}
+
+@keyframes ny-gf-lantern-greet-r {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(-15deg); }
+  45% { transform: rotate(12deg); }
+  70% { transform: rotate(-8deg); }
+  88% { transform: rotate(4deg); }
+}
+
+@keyframes ny-gf-firework {
+  0%, 72%, 100% { opacity: 0; scale: 0.3; }
+  78% { opacity: 0.88; scale: 0.92; }
+  90% { opacity: 0.38; scale: 1.15; }
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .ny-hero-card *,
+  .ny-hero-card *::before,
+  .ny-hero-card *::after {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+  }
+  .ny-b-flakes {
+    display: none;
+  }
+}

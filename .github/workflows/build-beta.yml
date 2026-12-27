@@ -1,0 +1,411 @@
+name: Build Beta
+
+on:
+  push:
+    branches:
+      - beta
+  workflow_dispatch:
+    inputs:
+      publish_beta_prerelease:
+        description: 'Опубликовать как prerelease с тегом beta (не затрагивает latest)'
+        type: boolean
+        required: false
+        default: false
+      hot_ui_version:
+        description: 'Переопределить номер версии Hot-UI (пусто = BUNDLED_HOT_UI_VERSION)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-beta-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Beta APK & Hot-UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web-prototype/package-lock.json
+
+      - name: Build web-prototype
+        working-directory: web-prototype
+        run: |
+          npm ci
+          npm run build
+
+      - name: Resolve versions & package Hot-UI bundle
+        id: meta
+        shell: bash
+        env:
+          INPUT_HOT_UI_VERSION: ${{ inputs.hot_ui_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+
+          python3 - <<'PY'
+          import os, re, sys, zipfile
+
+          gradle = open("android-app/app/build.gradle.kts", "r", encoding="utf-8").read()
+          vc_m = re.search(r'\bversionCode\s*=\s*(\d+)', gradle)
+          vn_m = re.search(r'\bversionName\s*=\s*"([^"]+)"', gradle)
+          hu_m = re.search(r'BUNDLED_HOT_UI_VERSION"\s*,\s*"(\d+)"', gradle)
+          if not (vc_m and vn_m and hu_m):
+              print("::error::Failed to parse versionCode/versionName/BUNDLED_HOT_UI_VERSION from android-app/app/build.gradle.kts")
+              sys.exit(1)
+
+          version_code = vc_m.group(1)
+          version_name = vn_m.group(1)
+          override_hu = os.environ.get("INPUT_HOT_UI_VERSION", "").strip()
+          if override_hu:
+              if not re.fullmatch(r'\d+', override_hu) or int(override_hu) <= 0:
+                  print(f"::error::Invalid hot_ui_version: {override_hu!r} (expected positive integer)")
+                  sys.exit(1)
+              hot_ui_version = override_hu
+          else:
+              hot_ui_version = hu_m.group(1)
+
+          dist_dir = "web-prototype/dist"
+          if not os.path.isfile(os.path.join(dist_dir, "index.html")):
+              print("::error::web-prototype/dist/index.html is missing after build")
+              sys.exit(1)
+
+          zip_name = f"ui-v{hot_ui_version}.zip"
+          zip_path = os.path.join("out", zip_name)
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for root, dirs, files in os.walk(dist_dir):
+                  dirs.sort()
+                  for fname in sorted(files):
+                      full = os.path.join(root, fname)
+                      arcname = os.path.relpath(full, dist_dir).replace(os.sep, "/")
+                      zf.write(full, arcname)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_code={version_code}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"hot_ui_version={hot_ui_version}\n")
+              out.write(f"hot_ui_zip={zip_name}\n")
+
+          print(f"versionCode={version_code} versionName={version_name} hotUi={hot_ui_version} zip={zip_name}")
+          PY
+
+          rm -rf android-app/app/src/main/assets/www
+          mkdir -p android-app/app/src/main/assets/www
+          cp -a web-prototype/dist/. android-app/app/src/main/assets/www/
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK}" ]; then
+            echo "::error::Android SDK directory not found at ${SDK}"
+            exit 1
+          fi
+          echo "ANDROID_HOME=${SDK}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK}" >> "${GITHUB_ENV}"
+          SDKMANAGER="$(find "${SDK}/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "${SDKMANAGER}" ]; then
+            (yes || true) | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+            if [ ! -d "${SDK}/platforms/android-35" ] || [ ! -d "${SDK}/build-tools/35.0.0" ]; then
+              "${SDKMANAGER}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+            fi
+          fi
+          if [ ! -d "${SDK}/platforms/android-35" ]; then
+            echo "::error::platforms/android-35 missing in ${SDK}"
+            exit 1
+          fi
+          ls -la "${SDK}/platforms" "${SDK}/build-tools"
+
+      - name: Setup Rust toolchain (for rust-core)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+          components: llvm-tools
+
+      - name: Build native rust-core libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 android-app/rust-core/build_android.py --mode stubs
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare optional signing keystore
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && [ -n "${ANDROID_KEY_ALIAS}" ] && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "Signing keystore configured for beta build."
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Signing secrets are not fully configured; building unsigned beta release APK."
+          fi
+
+      - name: Build Beta APK
+        working-directory: android-app
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GITHUB_RELEASES_REPO: ${{ github.repository }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease \
+            -PotaChannel=beta \
+            "-PgithubReleasesRepo=${GITHUB_RELEASES_REPO}"
+
+          APK_DIR="app/build/outputs/apk/release"
+          if [ -f "${APK_DIR}/app-release.apk" ]; then
+            cp -f "${APK_DIR}/app-release.apk" "../out/Epos-RE.apk"
+            if [ "${IS_SIGNED:-false}" = "true" ]; then
+              APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+              if [ -n "${APKSIGNER}" ]; then
+                "${APKSIGNER}" verify --verbose --print-certs --min-sdk-version 26 "../out/Epos-RE.apk"
+              else
+                echo "::warning::apksigner not found under ANDROID_HOME/build-tools; skipping post-build signature verify."
+              fi
+            fi
+          elif [ -f "${APK_DIR}/app-release-unsigned.apk" ]; then
+            cp -f "${APK_DIR}/app-release-unsigned.apk" "../out/Epos-RE.apk"
+          else
+            echo "::error::Built APK not found in ${APK_DIR}"
+            ls -la "${APK_DIR}" || true
+            exit 1
+          fi
+
+      - name: Verify universal APK ABIs (arm64-v8a + armeabi-v7a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, zipfile
+
+          apk_path = "out/Epos-RE.apk"
+          required = [
+              "lib/arm64-v8a/libepos_core.so",
+              "lib/armeabi-v7a/libepos_core.so",
+          ]
+          total_size = os.path.getsize(apk_path)
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              infos = {zi.filename: zi.file_size for zi in zf.infolist()}
+
+          missing = [p for p in required if p not in infos]
+          if missing:
+              print(f"::error::Universal APK check failed! Missing native ABIs in {apk_path}: {missing}")
+              sys.exit(1)
+
+          print(f"Universal APK verified: {apk_path} ({total_size} bytes / {total_size / (1024 * 1024):.2f} MiB)")
+          for p in required:
+              print(f"  - {p}: {infos[p]} bytes")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write("#### Universal APK ABI check\n\n")
+                  sf.write(f"- Total `Epos-RE.apk`: `{total_size}` bytes (`{total_size / (1024 * 1024):.2f}` MiB)\n")
+                  for p in required:
+                      sf.write(f"- `{p}`: `{infos[p]}` bytes\n")
+                  sf.write("\n")
+          PY
+
+      - name: Verify APK package ID (io.github.eposre.app)
+        shell: bash
+        env:
+          EXPECTED_APP_ID: io.github.eposre.app
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$(find "${SDK}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "${AAPT2}" ]; then
+            echo "::error::aapt2 not found under ${SDK}/build-tools"
+            exit 1
+          fi
+          export AAPT2
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          aapt2 = os.environ["AAPT2"]
+          expected = os.environ["EXPECTED_APP_ID"]
+          res = subprocess.run([aapt2, "dump", "badging", "out/Epos-RE.apk"], capture_output=True, text=True)
+          if res.returncode != 0:
+              print(f"::error::aapt2 dump badging failed (rc={res.returncode}): {res.stderr.strip()}")
+              sys.exit(1)
+
+          first_line = next((l for l in res.stdout.splitlines() if l.startswith("package:")), "")
+          pkg_m = re.search(r"name='([^']+)'", first_line)
+          vc_m = re.search(r"versionCode='([^']+)'", first_line)
+          vn_m = re.search(r"versionName='([^']+)'", first_line)
+          if not pkg_m:
+              print(f"::error::Could not parse package name from aapt2 output: {first_line!r}")
+              sys.exit(1)
+
+          pkg = pkg_m.group(1)
+          vc = vc_m.group(1) if vc_m else "unknown"
+          vn = vn_m.group(1) if vn_m else "unknown"
+          print(f"packageName={pkg} versionCode={vc} versionName={vn}")
+          if pkg != expected:
+              print(f"::error::Package ID mismatch! Expected {expected!r}, got {pkg!r}")
+              sys.exit(1)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write("#### APK package ID check\n\n")
+                  sf.write(f"- `packageName`: `{pkg}`\n")
+                  sf.write(f"- `versionCode`: `{vc}`\n")
+                  sf.write(f"- `versionName`: `{vn}`\n\n")
+          PY
+
+      - name: Clean up keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/release.jks"
+
+      - name: Generate manifest.json
+        shell: bash
+        env:
+          GITHUB_RELEASES_REPO: ${{ github.repository }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          HOT_UI_VERSION: ${{ steps.meta.outputs.hot_ui_version }}
+          HOT_UI_ZIP: ${{ steps.meta.outputs.hot_ui_zip }}
+          SHORT_SHA: ${{ github.sha }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os
+
+          def file_info(path):
+              h = hashlib.sha256()
+              size = 0
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+                      size += len(chunk)
+              return h.hexdigest().lower(), size
+
+          repo = os.environ["GITHUB_RELEASES_REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/beta"
+          version_code = int(os.environ["VERSION_CODE"])
+          version_name = os.environ["VERSION_NAME"]
+          hot_ui_ver = int(os.environ["HOT_UI_VERSION"])
+          hot_ui_zip = os.environ["HOT_UI_ZIP"]
+          short_sha = os.environ["SHORT_SHA"][:7]
+          signed_label = "signed" if os.environ.get("IS_SIGNED") == "true" else "unsigned"
+
+          apk_path = "out/Epos-RE.apk"
+          zip_path = os.path.join("out", hot_ui_zip)
+          apk_sha, apk_size = file_info(apk_path)
+          ui_sha, ui_size = file_info(zip_path)
+
+          manifest = {
+              "schema": 1,
+              "apk": {
+                  "versionCode": version_code,
+                  "versionName": version_name,
+                  "url": f"{base_url}/Epos-RE.apk",
+                  "sha256": apk_sha,
+                  "sizeBytes": apk_size,
+                  "changelog": f"Beta build {version_name} ({short_sha}, {signed_label})",
+              },
+              "hotUi": {
+                  "bundleVersion": hot_ui_ver,
+                  "minAppCode": 14,
+                  "maxAppCode": 9999,
+                  "url": f"{base_url}/{hot_ui_zip}",
+                  "sha256": ui_sha,
+                  "sizeBytes": ui_size,
+                  "description": f"Beta Hot-UI v{hot_ui_ver} ({short_sha})",
+              },
+          }
+
+          with open("out/manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write(f"### Epos-RE Beta `{version_name}` (`{short_sha}`, {signed_label})\n\n")
+                  sf.write("| Asset | Size (bytes) | SHA-256 |\n| --- | ---: | --- |\n")
+                  sf.write(f"| `Epos-RE.apk` | `{apk_size}` | `{apk_sha}` |\n")
+                  sf.write(f"| `{hot_ui_zip}` | `{ui_size}` | `{ui_sha}` |\n")
+
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Upload beta build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: epos-re-beta-v${{ steps.meta.outputs.version_code }}
+          if-no-files-found: error
+          path: |
+            out/Epos-RE.apk
+            out/ui-v*.zip
+            out/manifest.json
+
+      - name: Publish beta prerelease (manual opt-in only)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_beta_prerelease == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          HOT_UI_ZIP: ${{ steps.meta.outputs.hot_ui_zip }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${TARGET_SHA:0:7}"
+          TITLE="Epos-RE Beta (${VERSION_NAME})"
+          NOTES="Beta prerelease built from commit ${SHORT_SHA}. Does not update the latest production release."
+
+          if gh release view beta >/dev/null 2>&1; then
+            gh release upload beta "out/Epos-RE.apk" "out/${HOT_UI_ZIP}" "out/manifest.json" --clobber
+            gh release edit beta \
+              --prerelease \
+              --latest=false \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          else
+            gh release create beta "out/Epos-RE.apk" "out/${HOT_UI_ZIP}" "out/manifest.json" \
+              --target "${TARGET_SHA}" \
+              --prerelease \
+              --latest=false \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          fi

@@ -1,0 +1,1261 @@
+/* =========================================================================
+   BUNDLE: Onest Variable WOFF2 (Offline Cyrillic / Latin in public/fonts/)
+   Eliminates slow-4G Roboto -> Onest swap on Pixel OS & bottom dock.
+   ========================================================================= */
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: block;
+  src: url('/fonts/onest-cyrillic-ext.woff2') format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: block;
+  src: url('/fonts/onest-cyrillic.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: block;
+  src: url('/fonts/onest-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Onest';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: block;
+  src: url('/fonts/onest-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* =========================================================================
+   СТИЛЬ № 3: GOOGLE PIXEL (ANDROID 16 · MATERIAL 3 EXPRESSIVE)
+   - Полные тональные Monet-палитры Light Porcelain & Dark OLED × 4 сида
+   - Единая система токенов --px-* (+ совместимость --m3-* и базовых токенов)
+   - Выразительные формы (28px squircle -> 16px press -> 999px pill) и M3-пружины
+   - Нулевой GPU-боттлнек: без backdrop-filter, плоские тональные слои, contain
+   ========================================================================= */
+
+@keyframes m3-screen-enter {
+  from { opacity: 0.9; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes m3-card-rise {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.98); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes m3-slow-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes m3-morph-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes m3-wave-slide {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-24px, 0, 0); }
+}
+
+@keyframes m3-live-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.65; }
+}
+
+@keyframes m3-badge-pop {
+  0% { transform: scale(0.5); }
+  70% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+@keyframes m3-modal-pop {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Stage background (Desktop preview wrapper) */
+.preview-stage.stage-pixel {
+  background: #0C0E13;
+  color: #E6E8F0;
+}
+.preview-stage.stage-pixel.is-light {
+  background: #E9EEF7;
+  color: #1A1C22;
+}
+.preview-stage.stage-pixel:not(.is-light) .stage-toolbar {
+  background: #1B1D24;
+  border-color: rgba(228, 232, 245, 0.12);
+  color: #E6E8F0;
+}
+.preview-stage.stage-pixel:not(.is-light) .stage-toolbar .chip-btn {
+  background: #252731;
+  border-color: rgba(228, 232, 245, 0.12);
+  color: #C4C9D8;
+}
+.preview-stage.stage-pixel:not(.is-light) .stage-toolbar .chip-btn.active {
+  background: #A8C7FA;
+  border-color: #A8C7FA;
+  color: #062E6F;
+}
+
+/* =========================================================================
+   LIGHT MODE TOKENS (Default Porcelain Material You + 4 Seeds)
+   ========================================================================= */
+.app-device.theme-pixel {
+  --m3-spring-fast: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --m3-spring-default: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --m3-ease-std: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Blue Cobalt Seed · Light Porcelain */
+  --px-bg: #F8F9FA;
+  --px-surface: #FFFFFF;
+  --px-surface-container: #EEF2FA;
+  --px-surface-container-high: #E5ECF7;
+  --px-surface-container-highest: #DAE4F5;
+  --px-primary: #0B57D0;
+  --px-on-primary: #FFFFFF;
+  --px-primary-container: #D3E3FD;
+  --px-on-primary-container: #041E49;
+  --px-secondary-container: #E1E8F6;
+  --px-on-secondary-container: #182338;
+  --px-tertiary: #146C4B;
+  --px-tertiary-container: #C4EED7;
+  --px-on-tertiary-container: #06281A;
+  --px-on-surface: #1A1C22;
+  --px-on-surface-variant: #464C5B;
+  --px-muted: #666E80;
+  --px-outline: rgba(22, 31, 52, 0.11);
+  --px-outline-variant: rgba(22, 31, 52, 0.07);
+  --px-error: #BA1A1A;
+  --px-error-container: #FFDAD6;
+  --px-on-error-container: #410002;
+  --px-scrim: rgba(248, 249, 250, 0.94);
+
+  /* Bridge --m3-* aliases */
+  --m3-bg: var(--px-bg);
+  --m3-surf-lowest: var(--px-surface);
+  --m3-surf-low: var(--px-surface-container);
+  --m3-surf: var(--px-surface);
+  --m3-surf-high: var(--px-surface-container-high);
+  --m3-surf-highest: var(--px-surface-container-highest);
+  --m3-surface-container-high: var(--px-surface-container-high);
+  --m3-outline: var(--px-outline);
+  --m3-text: var(--px-on-surface);
+  --m3-text-sub: var(--px-on-surface-variant);
+  --m3-text-muted: var(--px-muted);
+  --m3-primary: var(--px-primary);
+  --m3-on-primary: var(--px-on-primary);
+  --m3-primary-container: var(--px-primary-container);
+  --m3-on-primary-container: var(--px-on-primary-container);
+  --m3-secondary-container: var(--px-secondary-container);
+  --m3-on-secondary-container: var(--px-on-secondary-container);
+  --m3-tertiary: var(--px-tertiary);
+  --m3-tertiary-container: var(--px-tertiary-container);
+  --m3-on-tertiary-container: var(--px-on-tertiary-container);
+  --m3-scrim: var(--px-scrim);
+
+  /* Bridge base theme.css tokens for Modals.jsx & shared controls */
+  --bg-canvas: var(--px-bg);
+  --bg-surface: var(--px-surface);
+  --bg-surface-muted: var(--px-surface-container);
+  --border-hairline: var(--px-outline);
+  --border-strong: var(--px-outline);
+  --text-primary: var(--px-on-surface);
+  --text-secondary: var(--px-on-surface-variant);
+  --text-muted: var(--px-muted);
+  --accent: var(--px-primary);
+  --accent-soft: var(--px-primary-container);
+  --accent-text: var(--px-on-primary-container);
+  --green-soft: rgba(22, 163, 74, 0.14);
+  --green-text: #15803D;
+  --blue-soft: var(--px-primary-container);
+  --blue-text: var(--px-on-primary-container);
+  --amber-soft: rgba(217, 119, 6, 0.16);
+  --amber-text: #B45309;
+  --red-soft: rgba(220, 38, 38, 0.14);
+  --red-text: #B91C1C;
+
+  /* ExpandableLessonDetails tokens */
+  --exp-box-bg: var(--px-surface-container);
+  --exp-box-border: var(--px-outline);
+  --exp-text-main: var(--px-on-surface);
+  --exp-text-sub: var(--px-on-surface-variant);
+  --exp-text-muted: var(--px-muted);
+  --exp-chip-bg: var(--px-surface);
+  --exp-chip-border: var(--px-outline);
+  --exp-hw-bg: var(--px-surface-container);
+  --exp-hw-border: var(--px-outline);
+  --exp-input-bg: var(--px-surface);
+  --exp-input-border: var(--px-outline);
+  --exp-btn-bg: var(--px-primary);
+  --exp-btn-text: var(--px-on-primary);
+  --exp-accent: var(--px-primary);
+
+  /* Floating M3 Dock variables */
+  --lg-dock-bg: var(--px-surface);
+  --lg-dock-border: var(--px-outline);
+  --lg-dock-shadow: 0 6px 20px rgba(16, 28, 52, 0.10);
+  --lg-pill-bg: var(--px-primary-container);
+  --lg-pill-border: transparent;
+  --lg-item-color: var(--px-on-surface-variant);
+  --lg-item-active: var(--px-on-primary-container);
+  --lg-seg-bg: var(--px-surface-container);
+  --lg-seg-border: var(--px-outline);
+  --lg-seg-pill-bg: var(--px-primary-container);
+  --lg-seg-btn-color: var(--px-on-surface-variant);
+  --lg-seg-btn-active: var(--px-on-primary-container);
+
+  background: var(--px-bg);
+  border: 1px solid var(--px-outline);
+  color: var(--px-on-surface);
+  font-family: 'Onest', -apple-system, 'Roboto', sans-serif;
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='sage'],
+[data-theme='light'] .app-device.theme-pixel[data-px-seed='sage'] {
+  --px-bg: #F6FAF7;
+  --px-surface: #FFFFFF;
+  --px-surface-container: #EAF2EC;
+  --px-surface-container-high: #E0ECE3;
+  --px-surface-container-highest: #D3E4D7;
+  --px-primary: #1F6D39;
+  --px-on-primary: #FFFFFF;
+  --px-primary-container: #C4F1C9;
+  --px-on-primary-container: #042910;
+  --px-secondary-container: #DCECE0;
+  --px-on-secondary-container: #14281A;
+  --px-tertiary: #1D6478;
+  --px-tertiary-container: #C4ECF7;
+  --px-on-tertiary-container: #062530;
+  --px-outline: rgba(14, 42, 22, 0.11);
+  --px-scrim: rgba(246, 250, 247, 0.94);
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='terracotta'],
+[data-theme='light'] .app-device.theme-pixel[data-px-seed='terracotta'] {
+  --px-bg: #FFF8F6;
+  --px-surface: #FFFFFF;
+  --px-surface-container: #FCEEEB;
+  --px-surface-container-high: #F6E2DD;
+  --px-surface-container-highest: #EED5CF;
+  --px-primary: #A13E27;
+  --px-on-primary: #FFFFFF;
+  --px-primary-container: #FFDAD2;
+  --px-on-primary-container: #3D0E04;
+  --px-secondary-container: #F5E1DC;
+  --px-on-secondary-container: #331B15;
+  --px-tertiary: #735700;
+  --px-tertiary-container: #FCE49C;
+  --px-on-tertiary-container: #281D00;
+  --px-outline: rgba(68, 22, 12, 0.11);
+  --px-scrim: rgba(255, 248, 246, 0.94);
+}
+
+.app-device.theme-pixel.is-light[data-px-seed='violet'],
+[data-theme='light'] .app-device.theme-pixel[data-px-seed='violet'] {
+  --px-bg: #FAF8FF;
+  --px-surface: #FFFFFF;
+  --px-surface-container: #F2ECFC;
+  --px-surface-container-high: #E8DEF8;
+  --px-surface-container-highest: #DFD2F6;
+  --px-primary: #6750A4;
+  --px-on-primary: #FFFFFF;
+  --px-primary-container: #E8DEF8;
+  --px-on-primary-container: #21005D;
+  --px-secondary-container: #EAE3F8;
+  --px-on-secondary-container: #221A35;
+  --px-tertiary: #7D5260;
+  --px-tertiary-container: #FFD8E4;
+  --px-on-tertiary-container: #31111D;
+  --px-outline: rgba(45, 22, 88, 0.11);
+  --px-scrim: rgba(250, 248, 255, 0.94);
+}
+
+/* =========================================================================
+   DARK MODE TOKENS (Pixel OLED #121318 / #1E1F26 / #2A2B36 × 4 Seeds)
+   Supports .theme-pixel:not(.is-light), [data-theme="dark"], & prefers-color-scheme
+   ========================================================================= */
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']),
+[data-theme='dark'] .app-device.theme-pixel:not(.is-light),
+.app-device.theme-pixel[data-theme='dark'] {
+  --px-bg: #121318;
+  --px-surface: #181A20;
+  --px-surface-container: #1E1F26;
+  --px-surface-container-high: #2A2B36;
+  --px-surface-container-highest: #343643;
+  --px-primary: #A8C7FA;
+  --px-on-primary: #062E6F;
+  --px-primary-container: #223B6B;
+  --px-on-primary-container: #D3E3FD;
+  --px-secondary-container: #2A3244;
+  --px-on-secondary-container: #D9E3F8;
+  --px-tertiary: #A6ECCB;
+  --px-tertiary-container: #1B4736;
+  --px-on-tertiary-container: #C6F3DF;
+  --px-on-surface: #E6E8F0;
+  --px-on-surface-variant: #BCC3D4;
+  --px-muted: #8E96AA;
+  --px-outline: rgba(226, 232, 248, 0.13);
+  --px-outline-variant: rgba(226, 232, 248, 0.08);
+  --px-error: #FFB4AB;
+  --px-error-container: #7F1D1D;
+  --px-on-error-container: #FFDAD6;
+  --px-scrim: rgba(18, 19, 24, 0.94);
+
+  --exp-input-bg: #121318;
+  --exp-chip-bg: #2A2B36;
+  --green-soft: rgba(52, 211, 153, 0.18);
+  --green-text: #6EE7B7;
+  --blue-soft: rgba(168, 199, 250, 0.20);
+  --blue-text: #D3E3FD;
+  --amber-soft: rgba(251, 191, 36, 0.18);
+  --amber-text: #FCD34D;
+  --red-soft: rgba(248, 113, 113, 0.20);
+  --red-text: #FCA5A5;
+
+  --lg-dock-bg: #1E1F26;
+  --lg-dock-border: rgba(226, 232, 248, 0.13);
+  --lg-dock-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.app-device.theme-pixel:not(.is-light):not([data-theme='light'])[data-px-seed='sage'],
+[data-theme='dark'] .app-device.theme-pixel:not(.is-light)[data-px-seed='sage'] {
+  --px-bg: #101512;
+  --px-surface: #161D18;
+  --px-surface-container: #1C241F;
+  --px-surface-container-high: #26312A;
+  --px-surface-container-highest: #303E35;
+  --px-primary: #9AD7A3;
+  --px-on-primary: #063818;
+  --px-primary-container: #1F4E2D;
+  --px-on-primary-container: #C4F1C9;
+  --px-secondary-container: #2B3B31;
+  --px-on-secondary-container: #D3E7D8;
+  --px-tertiary: #A7DCEB;
+  --px-tertiary-container: #1E4652;
+  --px-on-tertiary-container: #C9F0FA;
+  --px-on-surface: #E4EFE7;
+  --px-on-surface-variant: #BBD0C1;
+  --px-muted: #869B8D;
+  --px-outline: rgba(215, 238, 222, 0.12);
+  --px-scrim: rgba(16, 21, 18, 0.94);
+  --exp-input-bg: #101512;
+  --exp-chip-bg: #26312A;
+  --lg-dock-bg: #1C241F;
+}
+
+.app-device.theme-pixel:not(.is-light):not([data-theme='light'])[data-px-seed='terracotta'],
+[data-theme='dark'] .app-device.theme-pixel:not(.is-light)[data-px-seed='terracotta'] {
+  --px-bg: #181110;
+  --px-surface: #211816;
+  --px-surface-container: #291E1C;
+  --px-surface-container-high: #352724;
+  --px-surface-container-highest: #42312D;
+  --px-primary: #FFB4A2;
+  --px-on-primary: #5D190A;
+  --px-primary-container: #7C2D1C;
+  --px-on-primary-container: #FFDAD2;
+  --px-secondary-container: #45302B;
+  --px-on-secondary-container: #F5DDD8;
+  --px-tertiary: #E7C26C;
+  --px-tertiary-container: #513F12;
+  --px-on-tertiary-container: #FDE7AC;
+  --px-on-surface: #F4E6E3;
+  --px-on-surface-variant: #D8C1BC;
+  --px-muted: #A98E88;
+  --px-outline: rgba(248, 222, 216, 0.12);
+  --px-scrim: rgba(24, 17, 16, 0.94);
+  --exp-input-bg: #181110;
+  --exp-chip-bg: #352724;
+  --lg-dock-bg: #291E1C;
+}
+
+.app-device.theme-pixel:not(.is-light):not([data-theme='light'])[data-px-seed='violet'],
+[data-theme='dark'] .app-device.theme-pixel:not(.is-light)[data-px-seed='violet'] {
+  --px-bg: #121318;
+  --px-surface: #1A1922;
+  --px-surface-container: #1E1F26;
+  --px-surface-container-high: #2A2B36;
+  --px-surface-container-highest: #363445;
+  --px-primary: #D0BCFF;
+  --px-on-primary: #371E72;
+  --px-primary-container: #4F378B;
+  --px-on-primary-container: #EADDFF;
+  --px-secondary-container: #363147;
+  --px-on-secondary-container: #E5DDF7;
+  --px-tertiary: #EFB8C8;
+  --px-tertiary-container: #633B48;
+  --px-on-tertiary-container: #FFD8E4;
+  --px-on-surface: #ECE8F6;
+  --px-on-surface-variant: #C8C1D8;
+  --px-muted: #988FAD;
+  --px-outline: rgba(232, 222, 248, 0.13);
+  --px-scrim: rgba(18, 19, 24, 0.94);
+  --exp-input-bg: #121318;
+  --exp-chip-bg: #2A2B36;
+  --lg-dock-bg: #1E1F26;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --px-bg: #121318;
+    --px-surface: #181A20;
+    --px-surface-container: #1E1F26;
+    --px-surface-container-high: #2A2B36;
+    --px-primary: #A8C7FA;
+    --px-on-primary: #062E6F;
+    --px-primary-container: #223B6B;
+    --px-on-surface: #E6E8F0;
+    --px-on-surface-variant: #BCC3D4;
+    --px-outline: rgba(226, 232, 248, 0.13);
+  }
+}
+
+/* Display Numerals & Expressive Typography */
+.px-display {
+  font-family: 'Nunito', 'Onest', sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Header & Vertical Scroller */
+.px-header {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  min-height: calc(64px + var(--safe-top, 0px));
+  padding: calc(var(--safe-top, 0px) + 6px) 16px 8px;
+  background: var(--px-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  position: relative;
+  z-index: 15;
+}
+
+.px-scroll {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-width: 100%;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 14px calc(98px + var(--safe-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  contain: layout style;
+}
+
+.px-scroll::-webkit-scrollbar { width: 4px; }
+.px-scroll::-webkit-scrollbar-thumb {
+  background: var(--px-outline);
+  border-radius: 999px;
+}
+
+.px-screen-enter {
+  animation: m3-screen-enter 160ms var(--m3-ease-std) both;
+}
+
+/* =========================================================================
+   M3 EXPRESSIVE HERO & SURFACES (Flat Tonal, Zero Blur Bloat)
+   ========================================================================= */
+.px-hero-glance {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+  border-radius: 28px;
+  padding: 16px;
+  border: 1px solid var(--px-outline-variant);
+  contain: layout style paint;
+}
+
+.px-hero-watermark {
+  position: absolute;
+  top: -26px;
+  right: -24px;
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+/* Quick-Glance "Следующая пара" / "Идёт сейчас" Pill Hero */
+.px-next-pill {
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  border-radius: 22px;
+  padding: 12px 14px;
+  border: 1px solid var(--px-outline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 11px;
+  cursor: pointer;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  transition: transform 180ms var(--m3-spring-default), background-color 160ms ease, opacity 150ms ease;
+}
+.px-next-pill.is-live {
+  background: var(--px-tertiary-container);
+  color: var(--px-on-tertiary-container);
+  border-color: transparent;
+}
+.px-next-pill.is-break {
+  background: var(--amber-soft);
+  color: var(--px-on-surface);
+  border-color: rgba(217, 119, 6, 0.34);
+}
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-next-pill.is-break {
+  border-color: rgba(252, 211, 77, 0.34);
+}
+.px-next-pill:active {
+  transform: scale(0.975);
+  opacity: 0.92;
+}
+.px-next-pill:active .px-pill-btn {
+  transform: none;
+  opacity: 1;
+}
+
+.px-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #22C55E;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: m3-live-pulse 1.9s ease-in-out infinite;
+}
+
+.px-break-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #F59E0B;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: m3-live-pulse 2.2s ease-in-out infinite;
+}
+
+/* M3 Expressive Surface Cards */
+.px-card {
+  background: var(--px-surface-container);
+  color: var(--px-on-surface);
+  border-radius: 28px;
+  padding: 16px;
+  border: 1px solid var(--px-outline-variant);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+  transition: transform 180ms var(--m3-spring-default), background-color 160ms ease;
+}
+
+.px-card-tonal {
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+  border-radius: 28px;
+  padding: 16px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.px-card-low {
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  border-radius: 20px;
+  padding: 13px;
+  border: 1px solid var(--px-outline);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+/* Bento Summary Grid (Marks) */
+.px-bento-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.px-bento-tile {
+  background: var(--px-surface-container);
+  color: var(--px-on-surface);
+  border-radius: 24px;
+  padding: 14px;
+  border: 1px solid var(--px-outline-variant);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+}
+.px-bento-tile.is-primary {
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+}
+.px-bento-tile.is-clickable {
+  cursor: pointer;
+  text-align: left;
+  transition: transform 180ms var(--m3-spring-default), background-color 160ms ease, opacity 150ms ease;
+}
+.px-bento-tile.is-clickable:active {
+  transform: scale(0.965);
+  opacity: 0.9;
+}
+
+/* Period / Semester Pill Strip */
+.px-period-strip {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.px-period-strip::-webkit-scrollbar { display: none; }
+
+/* Android 16 Grouped Schedule & Settings Lists (28px outer, 10px inner -> 28px expanded) */
+.px-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.px-group-item {
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  border: 1px solid var(--px-outline);
+  border-radius: 16px;
+  padding: 14px 16px;
+  min-width: 0;
+  max-width: 100%;
+  contain: style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 98px;
+  transition:
+    border-radius 220ms var(--m3-spring-default),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    padding 180ms ease,
+    transform 160ms var(--m3-spring-default),
+    opacity 150ms ease;
+}
+
+.px-group-item:first-child {
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+}
+
+.px-group-item:last-child {
+  border-bottom-left-radius: 24px;
+  border-bottom-right-radius: 24px;
+}
+
+.px-group-item:only-child {
+  border-radius: 24px;
+}
+
+.px-group-item:not(.is-expanded):active {
+  background: var(--px-surface-container);
+}
+
+.px-group-item.is-live {
+  border-color: var(--px-primary);
+  background: var(--px-surface-container);
+}
+
+.px-group-item.is-expanded {
+  border-radius: 24px !important;
+  padding: 17px 18px 19px !important;
+  background: var(--px-surface-container-high);
+  border-color: var(--px-primary);
+}
+
+.px-break-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--px-surface-container);
+  border: 1px dashed var(--px-outline);
+  color: var(--px-on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+}
+.px-break-slot.is-active {
+  background: var(--amber-soft);
+  border-style: solid;
+  border-color: rgba(217, 119, 6, 0.42);
+  color: var(--amber-text);
+  font-weight: 700;
+}
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-break-slot.is-active {
+  border-color: rgba(252, 211, 77, 0.44);
+}
+
+/* Lesson Title (no font-size jump or abrupt ellipsis swap on expand) */
+.px-subject-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--px-on-surface);
+  line-height: 1.3;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.px-group-item.is-expanded .px-subject-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* Tactile Pill Buttons (preserve pill shape on press) */
+.px-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--px-surface-container-high);
+  color: var(--px-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition:
+    transform 160ms var(--m3-spring-default),
+    background-color 160ms ease,
+    opacity 150ms ease;
+}
+
+.px-pill-btn:not(:disabled):active {
+  transform: scale(0.96);
+  opacity: 0.88;
+}
+
+.px-pill-btn.active {
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+}
+
+.px-pill-btn.tonal {
+  background: var(--px-secondary-container);
+  color: var(--px-on-secondary-container);
+}
+
+.px-primary-btn {
+  width: 100%;
+  padding: 13px 18px;
+  border-radius: 999px;
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    transform 170ms var(--m3-spring-default),
+    background-color 160ms ease,
+    opacity 160ms ease;
+}
+
+.px-primary-btn:not(:disabled):active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
+
+.px-tonal-btn {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 999px;
+  background: var(--px-secondary-container);
+  color: var(--px-on-secondary-container);
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    transform 170ms var(--m3-spring-default),
+    background-color 160ms ease,
+    opacity 150ms ease;
+}
+.px-tonal-btn:not(:disabled):active {
+  transform: scale(0.97);
+  opacity: 0.88;
+}
+
+/* Expressive 7-Day Selector */
+.px-day-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 2px;
+  min-width: 0;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--px-on-primary-container);
+  transition:
+    transform 180ms var(--m3-spring-default),
+    border-radius 200ms var(--m3-spring-default),
+    background-color 160ms ease,
+    opacity 150ms ease;
+}
+.app-device.theme-pixel.is-light .px-day-chip:not(.active):not(.today),
+[data-theme='light'] .app-device.theme-pixel .px-day-chip:not(.active):not(.today) {
+  background: rgba(255, 255, 255, 0.72);
+}
+.px-day-chip:active {
+  transform: scale(0.96);
+  opacity: 0.9;
+}
+.app-device.theme-pixel .px-day-chip.active {
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+  border-radius: 22px;
+  transform: translate3d(0, -1px, 0) scale(1.02);
+}
+.app-device.theme-pixel .px-day-chip.active:active {
+  transform: translate3d(0, -1px, 0) scale(0.97);
+  opacity: 0.92;
+}
+.app-device.theme-pixel .px-day-chip.today:not(.active) {
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  box-shadow: inset 0 0 0 1.5px var(--px-primary);
+}
+
+/* Calendar Grid Cells */
+.px-cal-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 42px;
+  border-radius: 16px;
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  border: 1px solid var(--px-outline-variant);
+  transition:
+    transform 180ms var(--m3-spring-default),
+    border-radius 200ms var(--m3-spring-default),
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+.px-cal-cell:active {
+  transform: scale(0.95);
+  opacity: 0.88;
+}
+.px-cal-cell.is-complete {
+  background: rgba(239, 68, 68, 0.16);
+  color: #B91C1C;
+  border-color: rgba(239, 68, 68, 0.34);
+}
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-cal-cell.is-complete {
+  color: #FCA5A5;
+}
+.px-cal-cell.is-partial {
+  background: rgba(245, 158, 11, 0.18);
+  color: #B45309;
+  border-color: rgba(245, 158, 11, 0.36);
+}
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-cal-cell.is-partial {
+  color: #FCD34D;
+}
+.px-cal-cell.is-selected {
+  background: var(--px-primary) !important;
+  color: var(--px-on-primary) !important;
+  border-color: transparent !important;
+  border-radius: 21px;
+  transform: scale(1.04);
+}
+.px-cal-cell.is-today:not(.is-selected) {
+  box-shadow: inset 0 0 0 1.8px var(--px-primary);
+  font-weight: 800;
+}
+
+/* Lesson Number Squircle (stable soft radius, tonal color transition without scale jump) */
+.px-num-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 16px;
+  background-color: var(--px-secondary-container);
+  color: var(--px-on-secondary-container);
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.px-num-badge.is-live,
+.px-group-item.is-expanded .px-num-badge {
+  background-color: var(--px-primary);
+  color: var(--px-on-primary);
+}
+
+/* Mark Chips */
+.px-mark-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 33px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  font-weight: 800;
+  transition: transform 160ms var(--m3-spring-default), opacity 150ms ease, background-color 150ms ease;
+}
+.px-mark-chip:active {
+  transform: scale(0.96);
+  opacity: 0.86;
+}
+
+.px-mark-5 { background: rgba(22, 163, 74, 0.16); color: #15803D; }
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-mark-5 { background: rgba(52, 211, 153, 0.18); color: #6EE7B7; }
+.px-mark-4 { background: var(--px-primary-container); color: var(--px-on-primary-container); }
+.px-mark-3 { background: rgba(245, 158, 11, 0.18); color: #B45309; }
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-mark-3 { color: #FCD34D; }
+.px-mark-2 { background: rgba(220, 38, 38, 0.16); color: #B91C1C; }
+.app-device.theme-pixel:not(.is-light):not([data-theme='light']) .px-mark-2 { background: rgba(248, 113, 113, 0.20); color: #FCA5A5; }
+
+/* =========================================================================
+   FLOATING LIQUID GLASS NAVIGATION DOCK SPACING (millkivey/liquid-glass)
+   ========================================================================= */
+.app-device.theme-pixel .lg-dock-wrap--pixel {
+  padding: 6px 12px calc(10px + var(--safe-bottom, 0px));
+}
+.app-device.theme-pixel .lg-mill-dock--pixel {
+  --glass-accent: var(--px-primary);
+}
+.app-device.theme-pixel:not(.is-light) .lg-mill-dock--pixel {
+  background: rgba(24, 29, 42, 0.56);
+  --glass-accent: var(--px-on-primary-container);
+  --glass-pill: rgba(168, 199, 250, 0.20);
+}
+.app-device.theme-pixel.is-light .lg-mill-dock--pixel {
+  background: rgba(255, 255, 255, 0.58);
+  --glass-accent: var(--px-primary);
+  --glass-pill: rgba(11, 87, 208, 0.14);
+}
+
+/* =========================================================================
+   M3 EXPRESSIVE PRIMITIVES
+   ========================================================================= */
+.m3-loader-container {
+  border-radius: 999px;
+  background: var(--px-primary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--px-outline-variant);
+  flex-shrink: 0;
+}
+.m3-loader-svg {
+  animation: m3-morph-spin 1.4s linear infinite;
+  will-change: transform;
+}
+
+/* LinearWavyProgressIndicator */
+.m3-wavy-wrap {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  contain: layout style paint;
+}
+.m3-wavy-active {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+  min-width: 0;
+  max-width: 100%;
+  contain: layout style paint;
+}
+.m3-wavy-svg {
+  animation: m3-wave-slide 1.5s linear infinite;
+}
+.m3-wavy-rest {
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.20);
+}
+.app-device.theme-pixel.is-light .m3-wavy-rest,
+[data-theme='light'] .app-device.theme-pixel .m3-wavy-rest {
+  background: rgba(11, 87, 208, 0.14);
+}
+
+/* M3 Expressive Switch */
+.m3-switch {
+  width: 52px;
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--px-surface-container-highest);
+  border: 2px solid var(--px-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-shrink: 0;
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+.m3-switch.is-checked {
+  background: var(--px-primary);
+  border-color: var(--px-primary);
+}
+.m3-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--px-muted);
+  color: var(--px-on-primary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate3d(2px, 0, 0);
+  transition:
+    transform 240ms var(--m3-spring-default),
+    width 200ms var(--m3-spring-default),
+    height 200ms var(--m3-spring-default),
+    background-color 180ms ease;
+}
+.m3-switch:active .m3-switch-thumb {
+  width: 24px;
+}
+.m3-switch.is-checked .m3-switch-thumb {
+  width: 24px;
+  height: 24px;
+  background: var(--px-on-primary);
+  color: var(--px-primary);
+  transform: translate3d(18px, 0, 0);
+}
+.m3-switch-check {
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 160ms ease, transform 200ms var(--m3-spring-fast);
+}
+.m3-switch.is-checked .m3-switch-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Monet Color Wheel Swatch */
+.m3-wheel-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--px-surface);
+  border: 1.5px solid var(--px-outline-variant);
+  transition: transform 170ms var(--m3-spring-default), border-color 180ms ease, background-color 180ms ease, opacity 150ms ease;
+}
+.m3-wheel-btn:active {
+  transform: scale(0.96);
+  opacity: 0.9;
+}
+.m3-wheel-btn.is-active {
+  background: var(--px-primary-container);
+  border-color: var(--px-primary);
+}
+.m3-wheel-ring {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--px-outline);
+}
+.m3-wheel-check {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(15, 20, 30, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: m3-badge-pop 220ms var(--m3-spring-fast) both;
+}
+.m3-wheel-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--px-on-surface-variant);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m3-wheel-btn.is-active .m3-wheel-label {
+  color: var(--px-on-primary-container);
+  font-weight: 700;
+}
+
+/* M3 Expressive Connected Button Group */
+.m3-conn-group {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.m3-conn-btn {
+  padding: 10px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--px-on-surface-variant);
+  background: var(--px-surface-container-high);
+  border-radius: 14px;
+  text-align: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    border-radius 220ms var(--m3-spring-default),
+    background-color 180ms ease,
+    color 160ms ease,
+    transform 160ms var(--m3-spring-default),
+    opacity 150ms ease;
+}
+.m3-conn-group.is-compact .m3-conn-btn {
+  padding: 8px 6px;
+  font-size: 12px;
+}
+.m3-conn-btn:first-child {
+  border-top-left-radius: 22px;
+  border-bottom-left-radius: 22px;
+}
+.m3-conn-btn:last-child {
+  border-top-right-radius: 22px;
+  border-bottom-right-radius: 22px;
+}
+.m3-conn-btn:active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
+.m3-conn-btn.is-active {
+  border-radius: 22px !important;
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+  font-weight: 700;
+}
+
+/* Pixel Modal / Sheet Dialog */
+.px-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  background: rgba(12, 14, 20, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: fadeIn 150ms ease-out both;
+}
+
+.px-modal-card {
+  width: 100%;
+  max-width: 372px;
+  border-radius: 28px;
+  background: var(--px-surface-container-high);
+  color: var(--px-on-surface);
+  border: 1px solid var(--px-outline);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: m3-modal-pop 220ms var(--m3-spring-default) both;
+}
+
+/* Shared Sheet & Toast Overrides inside Pixel */
+.app-device.theme-pixel .sheet-panel {
+  background: var(--px-surface-container);
+  color: var(--px-on-surface);
+  border-top-left-radius: 28px;
+  border-top-right-radius: 28px;
+  border-top: 1px solid var(--px-outline);
+}
+.app-device.theme-pixel .sheet-header {
+  border-bottom-color: var(--px-outline);
+}
+.app-device.theme-pixel .icon-btn {
+  background: var(--px-surface-container-high);
+  border-color: var(--px-outline);
+  color: var(--px-on-surface);
+  border-radius: 999px;
+}
+.app-device.theme-pixel .toast {
+  background: var(--px-on-surface);
+  color: var(--px-bg);
+  border-radius: 999px;
+  border: 1px solid var(--px-outline);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3-wavy-svg,
+  .m3-loader-svg,
+  .px-hero-watermark,
+  .px-live-dot,
+  .px-break-dot {
+    animation: none;
+  }
+}

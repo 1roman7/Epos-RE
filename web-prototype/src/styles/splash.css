@@ -1,0 +1,768 @@
+/* =========================================================================
+   BETA SPLASH SCREEN PREVIEW (Pixel OS / Guofeng)
+   GPU-composited animations (transform/opacity only)
+   ========================================================================= */
+
+@keyframes splash-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splash-cookie-breathe {
+  0%, 100% {
+    transform: scale(0.975);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes splash-emblem-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes splash-halo-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes splash-mat-rotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splash-mat-dash {
+  0% {
+    stroke-dasharray: 12 88;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 64 36;
+    stroke-dashoffset: -18;
+  }
+  100% {
+    stroke-dasharray: 12 88;
+    stroke-dashoffset: -100;
+  }
+}
+
+@keyframes splash-gf-shimmer {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0);
+  }
+}
+
+.splash-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: splash-enter 220ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+.splash-overlay.is-pixel {
+  background: radial-gradient(
+      circle at 50% 38%,
+      var(--px-primary-container) 0%,
+      transparent 56%
+    ),
+    linear-gradient(180deg, var(--px-surface-container) 0%, var(--px-bg) 52%, var(--px-surface-container) 100%);
+  color: var(--px-on-surface);
+}
+
+.splash-overlay.is-guofeng {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(27, 44, 193, 0.44) 0%, rgba(9, 21, 64, 0) 62%),
+    linear-gradient(180deg, #1B2CC1 0%, #091540 48%, #020024 100%);
+  color: #FAF2E1;
+}
+
+.splash-gf-seigaiha {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.34;
+}
+
+/* ---------------- Beta Top Controls Bar ---------------- */
+.splash-beta-bar-wrap {
+  position: relative;
+  z-index: 20;
+  padding: calc(18px + var(--safe-top, 0px)) 20px 0;
+  flex-shrink: 0;
+}
+
+.splash-beta-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 20px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.splash-overlay.is-pixel .splash-beta-bar {
+  background: rgba(24, 26, 32, 0.84);
+  border: 1px solid rgba(226, 232, 248, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  color: #E6E8F0;
+}
+
+.app-device.theme-pixel.is-light .splash-overlay.is-pixel .splash-beta-bar {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--px-outline);
+  box-shadow: 0 8px 24px rgba(16, 28, 52, 0.10);
+  color: var(--px-on-surface);
+}
+
+.splash-overlay.is-guofeng .splash-beta-bar {
+  background: rgba(4, 10, 38, 0.84);
+  border: 1px solid rgba(232, 200, 114, 0.42);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.46);
+  color: #FAF2E1;
+}
+
+.splash-beta-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.splash-beta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.splash-beta-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.splash-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.splash-overlay.is-pixel .splash-close-btn {
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+}
+
+.splash-overlay.is-guofeng .splash-close-btn {
+  background: linear-gradient(135deg, #E8C872, #C59544);
+  color: #091540;
+}
+
+.splash-style-pills {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 0.92fr) minmax(0, 1.24fr);
+  gap: 5px;
+  min-width: 0;
+}
+
+.splash-style-pill {
+  padding: 7px 6px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  opacity: 0.84;
+}
+
+.app-device.theme-pixel.is-light .splash-overlay.is-pixel .splash-style-pill {
+  background: var(--px-surface-container);
+  color: var(--px-on-surface-variant);
+}
+
+.splash-style-pill.is-active {
+  opacity: 1;
+  font-weight: 700;
+}
+
+.splash-overlay.is-pixel .splash-style-pill.is-active {
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+}
+
+.splash-overlay.is-guofeng .splash-style-pill.is-active {
+  background: linear-gradient(135deg, #1B2CC1, #324CE0);
+  border-color: #E8C872;
+  color: #FFF8E6;
+}
+
+.splash-sub-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.splash-theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.app-device.theme-pixel.is-light .splash-theme-seg {
+  background: var(--px-surface-container);
+}
+
+.splash-theme-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: inherit;
+  opacity: 0.78;
+}
+
+.splash-theme-btn.is-active {
+  opacity: 1;
+  font-weight: 700;
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+}
+
+.splash-swatch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.splash-swatch-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+
+.app-device.theme-pixel.is-light .splash-swatch-dot {
+  border-color: rgba(16, 24, 40, 0.18);
+}
+
+.splash-swatch-dot.is-active {
+  transform: scale(1.16);
+  border-color: #FFFFFF;
+  box-shadow: 0 0 0 2px var(--px-primary, #FFFFFF);
+}
+
+.app-device.theme-pixel.is-light .splash-swatch-dot.is-active {
+  border-color: #FFFFFF;
+  box-shadow: 0 0 0 2px var(--px-primary);
+}
+
+/* ---------------- Center Emblem & Typography ---------------- */
+.splash-center {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 24px 16px;
+  text-align: center;
+}
+
+/* Pixel OS Emblem */
+.splash-px-emblem-stage {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-px-halo {
+  position: absolute;
+  inset: 4px;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--px-primary) 0%, transparent 72%);
+  opacity: 0.22;
+  animation: splash-halo-pulse 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.splash-px-cookie-breathe {
+  position: relative;
+  width: 140px;
+  height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: splash-cookie-breathe 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.splash-px-cookie-spin {
+  animation: m3-morph-spin 22s linear infinite;
+  will-change: transform;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.16));
+}
+
+.splash-px-round-emblem {
+  position: absolute;
+  z-index: 3;
+  width: 84px;
+  height: 84px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #DCE8FC;
+  box-shadow:
+    0 0 0 2.5px var(--px-surface),
+    0 8px 20px rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-px-round-emblem img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  transform: scale(1.04);
+  display: block;
+}
+
+.splash-px-title {
+  margin-top: 22px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--px-on-surface);
+}
+
+.splash-px-sub {
+  margin-top: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--px-primary);
+  letter-spacing: 0.01em;
+}
+
+/* Guofeng Emblem */
+.splash-gf-emblem-stage {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-gf-astrolabe {
+  position: absolute;
+  inset: 0;
+  width: 168px;
+  height: 168px;
+  pointer-events: none;
+  animation: m3-morph-spin 48s linear infinite;
+  will-change: transform;
+}
+
+.splash-gf-seal-ring {
+  position: relative;
+  z-index: 2;
+  width: 114px;
+  height: 114px;
+  border-radius: 999px;
+  padding: 4px;
+  background: radial-gradient(circle at 30% 25%, #FFF2BE 0%, #E8C872 48%, #9C6B28 100%);
+  box-shadow:
+    0 0 32px rgba(232, 200, 114, 0.28),
+    0 14px 36px rgba(2, 0, 36, 0.72);
+  animation: splash-emblem-float 4.2s ease-in-out infinite;
+}
+
+.splash-gf-seal-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1.5px solid #091540;
+  background: #05082B;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-gf-seal-inner img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  transform: scale(1.04);
+  display: block;
+}
+
+.splash-gf-title {
+  margin-top: 22px;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.08;
+  color: #FAF2E1;
+  text-shadow: 0 2px 14px rgba(232, 200, 114, 0.25);
+}
+
+.splash-gf-sub {
+  margin-top: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #E8C872;
+  letter-spacing: 0.02em;
+}
+
+/* ---------------- Bottom Progress Area ---------------- */
+.splash-bottom {
+  position: relative;
+  z-index: 10;
+  padding: 0 32px calc(38px + var(--safe-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.splash-wavy-box {
+  width: 100%;
+  max-width: 224px;
+}
+
+/* Guofeng Silk Wave Progress Bar */
+.splash-gf-silk-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 226px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.splash-gf-silk-node {
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: #F6DC9D;
+  border: 1px solid #9C6B28;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px rgba(246, 220, 157, 0.55);
+}
+
+.splash-gf-silk-track {
+  position: relative;
+  flex: 1;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+}
+
+.splash-gf-silk-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(246, 220, 157, 0.22);
+}
+
+.splash-gf-silk-active {
+  position: relative;
+  width: 72%;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.splash-gf-silk-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: m3-wave-slide 1.6s linear infinite;
+  will-change: transform;
+}
+
+.splash-gf-silk-glow {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 248, 220, 0.35), transparent);
+  animation: splash-gf-shimmer 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* ---------------- Floating Browser Beta Launcher Pill ---------------- */
+.beta-splash-fab {
+  position: absolute;
+  right: 12px;
+  bottom: calc(82px + var(--safe-bottom, 0px));
+  z-index: 36;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+  transition: transform 160ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 160ms ease;
+}
+
+.app-device.theme-pixel .beta-splash-fab {
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+  border: 1px solid var(--px-outline);
+}
+
+.app-device.theme-guofeng .beta-splash-fab {
+  background: linear-gradient(135deg, #1B2CC1, #091540);
+  color: #F6DC9D;
+  border: 1.5px solid #E8C872;
+}
+
+.beta-splash-fab:active {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-overlay,
+  .splash-px-halo,
+  .splash-px-cookie-breathe,
+  .splash-px-cookie-spin,
+  .splash-gf-astrolabe,
+  .splash-gf-seal-ring,
+  .splash-gf-silk-svg,
+  .splash-gf-silk-glow,
+  .splash-orig-halo,
+  .splash-orig-spinner,
+  .splash-orig-spinner-arc {
+    animation: none !important;
+  }
+}
+
+/* =========================================================================
+   REMOTE-CONFIGURABLE WINTER RIVER SPLASH (matches reference 1:1)
+   ========================================================================= */
+.splash-winter-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  transform-origin: center center;
+  will-change: opacity, transform;
+}
+
+.splash-winter-overlay.is-exiting {
+  pointer-events: none;
+}
+
+.splash-winter-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  display: block;
+  pointer-events: none;
+}
+
+.splash-winter-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.splash-winter-center {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.splash-winter-bear-stage {
+  position: relative;
+  aspect-ratio: 558 / 594;
+}
+
+.splash-winter-wifi-glow {
+  position: absolute;
+  left: 40%;
+  top: 24%;
+  width: 50%;
+  height: 50%;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(0, 229, 200, 0.28) 0%, rgba(0, 229, 200, 0) 70%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.splash-winter-bear-img,
+.splash-winter-wifi-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.splash-winter-bear-img {
+  z-index: 2;
+}
+
+.splash-winter-wifi-layer {
+  z-index: 3;
+  will-change: opacity;
+}
+
+.splash-winter-wordmark {
+  display: block;
+  height: auto;
+  pointer-events: none;
+}
+
+.splash-winter-title-text {
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  text-shadow: 0 2px 14px rgba(0, 12, 48, 0.45);
+}
+
+.splash-winter-subtitle {
+  margin-top: 8px;
+  font-weight: 600;
+  text-align: center;
+  opacity: 0.9;
+}
+
+.splash-winter-preview-bar {
+  position: absolute;
+  top: calc(14px + var(--safe-top, 0px));
+  left: 14px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.splash-winter-preview-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(220, 234, 255, 0.88);
+  background: rgba(2, 10, 42, 0.56);
+  border: 1px solid rgba(168, 199, 250, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.splash-winter-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #06143D;
+  background: rgba(232, 241, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 6px 18px rgba(0, 4, 28, 0.45);
+  cursor: pointer;
+}
+
+.splash-winter-close-btn:active {
+  transform: scale(0.96);
+}

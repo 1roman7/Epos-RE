@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#121318" />
+    <script>
+      (function () {
+        try {
+          var bg = '#121318';
+          var b = window.EposNative;
+          var savedLocal = null;
+          try { savedLocal = localStorage.getItem('epos_ui_style'); } catch (_) {}
+          var style = savedLocal || (b && b.getSavedStyle && b.getSavedStyle()) || 'pixel';
+          if (style !== 'pixel' && style !== 'guofeng') {
+            style = 'pixel';
+            try { localStorage.setItem('epos_ui_style', 'pixel'); } catch (_) {}
+          }
+          if (style === 'guofeng') {
+            bg = '#020024';
+          } else {
+            var mode = (b && b.getSavedThemeMode && b.getSavedThemeMode()) || 'auto';
+            var sysDark =
+              b && typeof b.getSystemDarkMode === 'function'
+                ? Boolean(b.getSystemDarkMode())
+                : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            bg = mode === 'light' || (mode === 'auto' && !sysDark) ? '#F8F9FA' : '#121318';
+          }
+          document.documentElement.style.setProperty('--boot-bg', bg);
+          document.documentElement.style.backgroundColor = bg;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+        } catch (_) {}
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="/epos-icon.png" />
+    <title>ЭПОС</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Nunito:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

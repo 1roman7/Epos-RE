@@ -1,0 +1,74 @@
+# Default-deny at repository root so unrelated local folders/files never leak
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/docs/
+/docs/*
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/*.png
+!/android-app/
+!/web-prototype/
+
+# Explicitly ignored root artifacts & local reverse-engineering / scratch directories
+/EPOS.apk
+/API_AND_DESIGN_NOTES.md
+/decompiled/
+/dist/
+/official/
+/referaty/
+/tools/
+
+# Secrets, signing material & environment files
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.idsig
+*.apk
+*.aab
+local.properties
+.env
+.env.*
+
+# Build outputs, caches & IDE metadata
+**/build/
+**/.gradle/
+**/.idea/
+**/.kotlin/
+**/.vscode/
+**/node_modules/
+**/__pycache__/
+*.pyc
+*.class
+*.dex
+*.ap_
+*.jar
+!/android-app/gradle/wrapper/gradle-wrapper.jar
+
+# Generated web & Android assets / Rust build cache
+/web-prototype/dist/
+/web-prototype/server.log
+/web-prototype/build.mjs
+/android-app/app/src/main/assets/www/
+/android-app/rust-core/target/
+
+# Keep prebuilt fallback native libs tracked under jniLibs
+*.so
+!/android-app/app/src/main/jniLibs/
+!/android-app/app/src/main/jniLibs/**/*.so
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*.part
+*.bak
+*.swp
+*.swo
+*~

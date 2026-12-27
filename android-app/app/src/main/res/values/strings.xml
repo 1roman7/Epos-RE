@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ЭПОС</string>
+    <string name="login_title">Вход в ЭПОС</string>
+    <string name="register_title">Регистрация ЭПОС</string>
+</resources>
