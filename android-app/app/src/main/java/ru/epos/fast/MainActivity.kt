@@ -82,8 +82,12 @@ class MainActivity : AppCompatActivity() {
     private var splashExitScheduled = false
     private var splashDismissRunnable: Runnable? = null
     private var splashFrameWaitActive = false
+    private var splashLayerWarmActive = false
     private var postSplashStartupDone = false
     private var postSplashRunnable: Runnable? = null
+    private var lastAppliedBarSignature = ""
+    private var lastSafeAreaPushSig = ""
+    private var pendingLiveHotUiReload = false
     private var webAppReadyReceived = false
     private var initialSyncTriggered = false
     private val scope = CoroutineScope(Dispatchers.Main + Job())
@@ -846,6 +850,16 @@ class MainActivity : AppCompatActivity() {
         MarkNotificationHelper.ensureValidLauncherIcon(this)
         MarkNotificationHelper.applyTaskDescription(this, savedStyle)
         val savedThemeMode = RustCore.getStringPref(this, "themeMode", "auto")
+        val savedIsDark = when (savedStyle) {
+            "guofeng" -> true
+            else -> resolveDarkForTheme(savedThemeMode)
+        }
+        val savedPixelSeed = RustCore.getStringPref(this, "pixelSeed", "blue")
+        val (savedPxBg, _, _) = pixelSeedColors(savedPixelSeed, savedIsDark)
+        val initialBootBg = when (savedStyle) {
+            "guofeng" -> Color.parseColor("#020024")
+            else -> savedPxBg
+        }
         applySystemBars(savedStyle, "diary")
         MarkNotificationHelper.scheduleBackgroundCheck(this)
 
@@ -857,6 +871,7 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
+            setBackgroundColor(initialBootBg)
             overScrollMode = WebView.OVER_SCROLL_NEVER
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 defaultFocusHighlightEnabled = false
@@ -995,6 +1010,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun pushSafeAreaToWeb() {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        val sig = "$safeTopDp|$safeBottomDp"
+        if (sig == lastSafeAreaPushSig) return
+        lastSafeAreaPushSig = sig
         val js = """
             (function(){
               document.documentElement.style.setProperty('--safe-top', '${safeTopDp}px');
@@ -1217,6 +1235,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySplashSystemBars(bgColor: Int) {
+        // Clear cached bar signature so removeSplashViews() always restores app bar icons
+        lastAppliedBarSignature = ""
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         val lum = (0.299 * Color.red(bgColor) + 0.587 * Color.green(bgColor) + 0.114 * Color.blue(bgColor)) / 255.0
         val lightBg = lum > 0.65
@@ -1289,6 +1309,24 @@ class MainActivity : AppCompatActivity() {
             postSplashRunnable = null
             if (postSplashStartupDone || isFinishing || isDestroyed) return@Runnable
             postSplashStartupDone = true
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !MarkNotificationHelper.hasPostPermission(this@MainActivity) &&
+                RustCore.getStringPref(this@MainActivity, "notifPermRequestedV2", "") != "true"
+            ) {
+                RustCore.setStringPref(this@MainActivity, "notifPermRequestedV2", "true")
+                pushNotificationStateToWeb()
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                pushNotificationStateToWeb()
+            }
+
+            if (!initialSyncTriggered && !pendingLiveHotUiReload) {
+                initialSyncTriggered = true
+                triggerRefreshForCurrentWeek(forceFull = true, includeProgress = true, includeSecondary = true)
+            }
+            pendingLiveHotUiReload = false
+
             otaManager.checkOnLaunch()
             CrashReporter.flushPendingOnLaunchAsync(applicationContext)
         }
@@ -1336,9 +1374,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun removeSplashViews() {
         splashFrameWaitActive = false
+        splashLayerWarmActive = false
         splashOverlay?.let { ov ->
             ov.animate().cancel()
             ov.stopAnimations()
+            ov.releaseHardwareLayer()
             ov.visibility = View.GONE
             rootContainer.removeView(ov)
         }
@@ -1352,8 +1392,9 @@ class MainActivity : AppCompatActivity() {
         splashWebView = null
         if (!isFinishing && !isDestroyed) {
             val activeStyle = MarkNotificationHelper.normalizeStyle(RustCore.getStringPref(this, "uiStyle", "pixel"))
+            lastAppliedBarSignature = ""
             applySystemBars(activeStyle, "diary")
-            schedulePostSplashStartup(delayMs = 250L)
+            schedulePostSplashStartup(delayMs = 200L)
         }
     }
 
@@ -1369,55 +1410,81 @@ class MainActivity : AppCompatActivity() {
             removeSplashViews()
             return
         }
-        // Freeze canvas redraws before GPU layer fade to avoid dropped frames during exit.
-        splashOverlay?.freezeForSmoothExit()
-        schedulePostSplashStartup(delayMs = 1500L)
+        schedulePostSplashStartup(delayMs = 1800L)
 
-        val dur = (activeSplashConfig?.exit?.durationMs ?: 560L).coerceAtLeast(520L)
-        val scaleTo = (activeSplashConfig?.exit?.scaleTo ?: 1.035f).coerceIn(1.0f, 1.045f)
-        val interp = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        val targets = listOfNotNull(splashOverlay, splashWebView)
-        var pendingEnds = targets.size
-        if (pendingEnds == 0) {
-            removeSplashViews()
-            return
-        }
-        for (v in targets) {
-            v.animate()
-                .alpha(0f)
-                .scaleX(scaleTo)
-                .scaleY(scaleTo)
-                .setDuration(dur)
-                .setInterpolator(interp)
-                .withLayer()
-                .withEndAction {
-                    pendingEnds--
-                    if (pendingEnds <= 0) {
-                        removeSplashViews()
+        // Pre-promote splash view to a cached hardware texture BEFORE alpha drops so weak GPUs
+        // never drop the first 150-250ms of the fade rasterizing a full-screen offscreen layer.
+        val ov = splashOverlay
+        val wv = splashWebView
+        ov?.prepareHardwareLayerForExit()
+        wv?.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+        val startFade = Runnable {
+            if (isFinishing || isDestroyed) {
+                removeSplashViews()
+                return@Runnable
+            }
+            splashLayerWarmActive = false
+            val dur = (activeSplashConfig?.exit?.durationMs ?: 620L).coerceAtLeast(560L)
+            val scaleTo = (activeSplashConfig?.exit?.scaleTo ?: 1.028f).coerceIn(1.0f, 1.04f)
+            // Gentle ease-in-out curve avoids the 4.5x initial opacity snap of (0.22, 1, 0.36, 1)
+            val interp = PathInterpolator(0.36f, 0f, 0.22f, 1f)
+            val targets = listOfNotNull(splashOverlay, splashWebView)
+            var pendingEnds = targets.size
+            if (pendingEnds == 0) {
+                removeSplashViews()
+                return@Runnable
+            }
+            for (v in targets) {
+                v.animate()
+                    .alpha(0f)
+                    .scaleX(scaleTo)
+                    .scaleY(scaleTo)
+                    .setDuration(dur)
+                    .setInterpolator(interp)
+                    .withEndAction {
+                        pendingEnds--
+                        if (pendingEnds <= 0) {
+                            removeSplashViews()
+                        }
                     }
-                }
-                .start()
+                    .start()
+            }
+        }
+
+        val anchor: View = ov ?: wv ?: rootContainer
+        splashLayerWarmActive = true
+        anchor.postOnAnimation {
+            if (isFinishing || isDestroyed || !splashLayerWarmActive) return@postOnAnimation
+            anchor.postOnAnimation {
+                if (isFinishing || isDestroyed || !splashLayerWarmActive) return@postOnAnimation
+                startFade.run()
+            }
         }
     }
 
     private fun applySystemBars(uiStyle: String, activeTab: String) {
         val normalizedStyle = MarkNotificationHelper.normalizeStyle(uiStyle)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
         val themeMode = RustCore.getStringPref(this, "themeMode", "auto")
         val isDark = when (normalizedStyle) {
             "guofeng" -> true
             else -> resolveDarkForTheme(themeMode)
         }
+        val pixelSeed = RustCore.getStringPref(this, "pixelSeed", "blue")
+        val sig = "$normalizedStyle|$isDark|$pixelSeed"
+        if (sig == lastAppliedBarSignature) return
+        lastAppliedBarSignature = sig
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
         val isLightBars = normalizedStyle == "pixel" && !isDark
         controller.isAppearanceLightStatusBars = isLightBars
         controller.isAppearanceLightNavigationBars = isLightBars
-        val pixelSeed = RustCore.getStringPref(this, "pixelSeed", "blue")
         val (pxBg, _, _) = pixelSeedColors(pixelSeed, isDark)
         val bg = when (normalizedStyle) {
             "guofeng" -> Color.parseColor("#020024")
             else -> pxBg
         }
         if (::rootContainer.isInitialized) rootContainer.setBackgroundColor(bg)
+        if (::webView.isInitialized) webView.setBackgroundColor(bg)
     }
 
     override fun onDestroy() {
@@ -1427,8 +1494,10 @@ class MainActivity : AppCompatActivity() {
         postSplashRunnable?.let { if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it) }
         postSplashRunnable = null
         splashFrameWaitActive = false
+        splashLayerWarmActive = false
         splashOverlay?.animate()?.cancel()
         splashOverlay?.stopAnimations()
+        splashOverlay?.releaseHardwareLayer()
         splashWebView?.animate()?.cancel()
         runCatching { splashWebView?.destroy() }
         splashWebView = null
@@ -1588,11 +1657,12 @@ class MainActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val isLiveHotUiReload = liveHotUiReloadPending
                 liveHotUiReloadPending = false
+                pendingLiveHotUiReload = isLiveHotUiReload
                 webAppReadyReceived = true
                 cancelWatchdogAndFallback()
                 otaManager.notifyWebAppReady()
 
-                if (RustCore.hasCachedLiveData(this@MainActivity)) {
+                if (isLiveHotUiReload && RustCore.hasCachedLiveData(this@MainActivity)) {
                     val cachedEnvelope = RustCore.getLiveDashboardJson(this@MainActivity)
                         .replace("\u2028", "\\u2028")
                         .replace("\u2029", "\\u2029")
@@ -1604,25 +1674,13 @@ class MainActivity : AppCompatActivity() {
                 scheduleSmoothSplashDismiss(respectMinDisplay = !isLiveHotUiReload)
                 pushUpdateStateToWeb(otaManager.getUpdateStateJson())
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    !MarkNotificationHelper.hasPostPermission(this@MainActivity) &&
-                    RustCore.getStringPref(this@MainActivity, "notifPermRequestedV2", "") != "true"
-                ) {
-                    RustCore.setStringPref(this@MainActivity, "notifPermRequestedV2", "true")
-                    pushNotificationStateToWeb()
-                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    pushNotificationStateToWeb()
-                }
-
                 val pendingTarget = consumePendingNotificationTargetInternal()
                 if (pendingTarget.isNotBlank()) {
                     pushNotificationTargetToWeb(pendingTarget)
                 }
 
-                if (!initialSyncTriggered && !isLiveHotUiReload) {
-                    initialSyncTriggered = true
-                    triggerRefreshForCurrentWeek(forceFull = true, includeProgress = true, includeSecondary = true)
+                if (isLiveHotUiReload) {
+                    schedulePostSplashStartup(delayMs = 200L)
                 }
             }
         }
@@ -2179,8 +2237,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getSafeAreaJson(): String {
+            var topDp = safeTopDp
+            var bottomDp = safeBottomDp
+            if (topDp == 0 && bottomDp == 0) {
+                val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
+                if (rootInsets != null) {
+                    val bars = rootInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                    )
+                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                    topDp = (bars.top / density + 0.5f).toInt()
+                    bottomDp = (bars.bottom / density + 0.5f).toInt()
+                }
+            }
+            return JSONObject().apply {
+                put("top", topDp)
+                put("bottom", bottomDp)
+            }.toString()
+        }
+
+        @JavascriptInterface
         fun setSystemBarStyle(uiStyle: String, activeTab: String, _unusedThemeColor: String) {
             runOnUiThread {
+                // Keep splash system bars intact while the cold-launch splash is still visible
+                if (!splashDismissed && (splashOverlay != null || splashWebView != null)) return@runOnUiThread
                 applySystemBars(uiStyle, activeTab)
             }
         }

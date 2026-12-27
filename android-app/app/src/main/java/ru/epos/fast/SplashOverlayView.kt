@@ -146,7 +146,7 @@ class SplashOverlayView(
                 ),
                 minDisplayMs = 1550L,
                 maxHoldMs = 4500L,
-                exit = ExitConfig(durationMs = 560L, scaleTo = 1.035f),
+                exit = ExitConfig(durationMs = 620L, scaleTo = 1.028f),
                 rawJson = "{}",
             )
 
@@ -536,6 +536,18 @@ class SplashOverlayView(
     fun freezeForSmoothExit() {
         stopAnimations()
         invalidate()
+    }
+
+    fun prepareHardwareLayerForExit() {
+        stopAnimations()
+        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        invalidate()
+    }
+
+    fun releaseHardwareLayer() {
+        if (layerType != View.LAYER_TYPE_NONE) {
+            setLayerType(View.LAYER_TYPE_NONE, null)
+        }
     }
 
     fun stopAnimations() {

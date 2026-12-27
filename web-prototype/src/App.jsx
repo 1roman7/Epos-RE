@@ -338,8 +338,9 @@ export default function App() {
   });
   const [navTab, setNavTab] = useState(activeTab);
   const [mountedTabs, setMountedTabs] = useState(() => ({ [`${uiStyle}:${activeTab}`]: true }));
-  const scrollPosRef = useRef({});
-  const mainScrollRef = useRef(null);
+  const [tabTransition, setTabTransition] = useState(() => ({ style: uiStyle, active: activeTab, exiting: null, dir: '' }));
+  const tabExitTimerRef = useRef(0);
+  const navOrderRef = useRef([]);
   const [parentSignedDates, setParentSignedDates] = useState({});
   const [modal, setModal] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
@@ -414,6 +415,10 @@ export default function App() {
         clearTimeout(tabRefreshTimerRef.current);
         tabRefreshTimerRef.current = 0;
       }
+      if (tabExitTimerRef.current) {
+        clearTimeout(tabExitTimerRef.current);
+        tabExitTimerRef.current = 0;
+      }
     };
   }, []);
 
@@ -428,9 +433,9 @@ export default function App() {
       } catch (_) {}
     }
     return {
-      appVersionName: '1.6.0-v30',
-      appVersionCode: 30,
-      hotUiVersion: 30,
+      appVersionName: '1.6.0-v31',
+      appVersionCode: 31,
+      hotUiVersion: 31,
       reportsEnabled: false,
       uiStyle: 'pixel',
       androidVersion: '',
@@ -446,8 +451,8 @@ export default function App() {
   const deviceInfo = useMemo(
     () => ({
       ...baseDeviceInfo,
-      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v30',
-      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 30),
+      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v31',
+      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 31),
       reportsEnabled: Boolean(baseDeviceInfo.reportsEnabled),
       uiStyle,
     }),
@@ -703,10 +708,7 @@ export default function App() {
         }
       }
       if (activeTabRef.current !== 'diary') {
-        activeTabRef.current = 'diary';
-        setNavTab('diary');
-        setActiveTab('diary');
-        persistViewSnap('diary', weekOffsetRef.current);
+        switchTabImmediateRef.current?.('diary');
         return true;
       }
       return false;
@@ -842,6 +844,20 @@ export default function App() {
     const targetWeek = buildWeekFromOffset(targetWeekOffset);
     expectedWeekKeyRef.current = `${targetWeek.fromIso}_${targetWeek.toIso}`;
     setModal(null);
+    const prevTab = activeTabRef.current;
+    const style = uiStyleRef.current;
+    if (prevTab !== 'diary') {
+      if (tabExitTimerRef.current) {
+        clearTimeout(tabExitTimerRef.current);
+        tabExitTimerRef.current = 0;
+      }
+      setMountedTabs((prev) => (prev[`${style}:diary`] ? prev : { ...prev, [`${style}:diary`]: true }));
+      setTabTransition({ style, active: 'diary', exiting: prevTab, dir: 'prev' });
+      tabExitTimerRef.current = setTimeout(() => {
+        tabExitTimerRef.current = 0;
+        setTabTransition((prev) => (prev.exiting || prev.dir ? { ...prev, exiting: null, dir: '' } : prev));
+      }, 320);
+    }
     setNavTab('diary');
     setActiveTab('diary');
     activeTabRef.current = 'diary';
@@ -877,12 +893,32 @@ export default function App() {
   }, []);
 
   const handleChangeTab = useCallback((tabId) => {
+    const prevTab = activeTabRef.current;
+    const style = uiStyleRef.current;
+    if (prevTab === tabId) return;
+    const order = navOrderRef.current;
+    const prevIdx = order.indexOf(prevTab);
+    const currIdx = order.indexOf(tabId);
+    const dir = (prevIdx >= 0 && currIdx >= 0 && prevIdx !== currIdx)
+      ? (currIdx > prevIdx ? 'next' : 'prev')
+      : 'next';
+
     activeTabRef.current = tabId;
     persistViewSnap(tabId, weekOffsetRef.current);
-    // Update dock and view synchronously so background startup sync (startTransition on setEposState)
-    // can never preempt or stall a user tab tap.
+    if (tabExitTimerRef.current) {
+      clearTimeout(tabExitTimerRef.current);
+      tabExitTimerRef.current = 0;
+    }
+    // Single batched update: mount target if needed, crossfade old & new panes, launch droplet.
+    setMountedTabs((prev) => (prev[`${style}:${tabId}`] ? prev : { ...prev, [`${style}:${tabId}`]: true }));
+    setTabTransition({ style, active: tabId, exiting: prevTab, dir });
     setNavTab(tabId);
     setActiveTab(tabId);
+    tabExitTimerRef.current = setTimeout(() => {
+      tabExitTimerRef.current = 0;
+      setTabTransition((prev) => (prev.exiting || prev.dir ? { ...prev, exiting: null, dir: '' } : prev));
+    }, 320);
+
     if (tabRefreshTimerRef.current) {
       clearTimeout(tabRefreshTimerRef.current);
       tabRefreshTimerRef.current = 0;
@@ -891,15 +927,18 @@ export default function App() {
     if (tabId === 'marks' || tabId === 'diary' || tabId === 'attendance' || tabId === 'profile') {
       if (now - lastMarksSyncAtRef.current > 1500 || now - lastWeekSyncAtRef.current > 15000) {
         const targetOffset = weekOffsetRef.current;
-        // Defer background sync until after the liquid-glass flight & view transition finish
+        // Defer background sync until after the liquid-glass flight & view crossfade complete
         tabRefreshTimerRef.current = setTimeout(() => {
           tabRefreshTimerRef.current = 0;
           if (!isMountedRef.current || activeTabRef.current !== tabId) return;
           silentRefreshTab(tabId, targetOffset);
-        }, 420);
+        }, 560);
       }
     }
   }, [silentRefreshTab]);
+
+  const switchTabImmediateRef = useRef(handleChangeTab);
+  switchTabImmediateRef.current = handleChangeTab;
 
   const renderDockIcon = useCallback((item, active) => {
     if (uiStyle === 'pixel') return <PixelNavIcon id={item.id} active={active} />;
@@ -926,7 +965,13 @@ export default function App() {
 
   const handleSelectStyle = (styleId) => {
     if (VALID_STYLES.has(styleId)) {
+      if (tabExitTimerRef.current) {
+        clearTimeout(tabExitTimerRef.current);
+        tabExitTimerRef.current = 0;
+      }
       startTransition(() => {
+        setMountedTabs((prev) => (prev[`${styleId}:${activeTabRef.current}`] ? prev : { ...prev, [`${styleId}:${activeTabRef.current}`]: true }));
+        setTabTransition({ style: styleId, active: activeTabRef.current, exiting: null, dir: '' });
         setUiStyle(styleId);
       });
       try {
@@ -1646,9 +1691,9 @@ export default function App() {
   useEffect(() => {
     if (!nativeBridge || typeof nativeBridge.setSystemBarStyle !== 'function') return;
     try {
-      nativeBridge.setSystemBarStyle(uiStyle, activeTab, '');
+      nativeBridge.setSystemBarStyle(uiStyle, activeTabRef.current, '');
     } catch (_) {}
-  }, [nativeBridge, uiStyle, activeTab, themeMode, systemDark]);
+  }, [nativeBridge, uiStyle, themeMode, systemDark]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -1744,41 +1789,74 @@ export default function App() {
 
   const deviceThemeClass = uiStyle === 'pixel' ? 'theme-pixel' : 'theme-guofeng';
 
-  const tabOrder = navItems.map((it) => it.id);
-  const [tabAnim, setTabAnim] = useState(() => ({
-    tab: activeTab,
-    style: uiStyle,
-    cls: uiStyle === 'pixel' ? 'px-screen-enter' : 'gf-screen-enter',
-  }));
-  if (tabAnim.tab !== activeTab || tabAnim.style !== uiStyle) {
-    let nextCls = '';
-    if (tabAnim.style !== uiStyle) {
-      nextCls = uiStyle === 'pixel' ? 'px-screen-enter' : 'gf-screen-enter';
-    } else {
-      const prevIdx = tabOrder.indexOf(tabAnim.tab);
-      const currIdx = tabOrder.indexOf(activeTab);
-      nextCls =
-        prevIdx >= 0 && currIdx >= 0 && prevIdx !== currIdx
-          ? (currIdx > prevIdx ? 'epos-tab-next' : 'epos-tab-prev')
-          : (uiStyle === 'pixel' ? 'px-screen-enter' : 'gf-screen-enter');
-    }
-    setTabAnim({ tab: activeTab, style: uiStyle, cls: nextCls });
-  }
-  const tabSlideClass =
-    tabAnim.tab === activeTab && tabAnim.style === uiStyle ? tabAnim.cls : '';
-  const handleTabAnimEnd = useCallback((e) => {
-    if (e.target !== e.currentTarget) return;
-    setTabAnim((prev) => (prev.cls ? { ...prev, cls: '' } : prev));
-  }, []);
+  navOrderRef.current = navItems.map((it) => it.id);
 
+  // Idle pre-warming AFTER cold-launch splash finishes so even the very first tap
+  // to Profile / Marks / Calendar / Library is instantaneous with 0ms mount hitch.
   useEffect(() => {
-    const key = `${uiStyle}:${activeTab}`;
-    setMountedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
-  }, [uiStyle, activeTab]);
+    const styleKey = uiStyle;
+    const order = ['profile', 'marks', 'attendance', 'library'];
+    let cancelled = false;
+    let stepTimer = 0;
+    let idleId = 0;
+    const hasRic = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
+    const clearTimers = () => {
+      if (stepTimer) { clearTimeout(stepTimer); stepTimer = 0; }
+      if (idleId && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+        idleId = 0;
+      }
+    };
+    let idx = 0;
+    const pump = () => {
+      if (cancelled || uiStyleRef.current !== styleKey) return;
+      if (idx >= order.length) return;
+      const candidate = order[idx++];
+      const key = `${styleKey}:${candidate}`;
+      startTransition(() => {
+        setMountedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+      });
+      if (idx < order.length) {
+        stepTimer = setTimeout(() => {
+          stepTimer = 0;
+          if (cancelled) return;
+          if (hasRic) {
+            idleId = window.requestIdleCallback(() => { idleId = 0; pump(); }, { timeout: 500 });
+          } else {
+            pump();
+          }
+        }, 360);
+      }
+    };
+    stepTimer = setTimeout(() => {
+      stepTimer = 0;
+      if (cancelled) return;
+      if (hasRic) {
+        idleId = window.requestIdleCallback(() => { idleId = 0; pump(); }, { timeout: 600 });
+      } else {
+        pump();
+      }
+    }, 1900);
+    return () => {
+      cancelled = true;
+      clearTimers();
+    };
+  }, [uiStyle]);
 
-  const handleMainScroll = useCallback((e) => {
-    scrollPosRef.current[`${uiStyleRef.current}:${activeTabRef.current}`] = e.currentTarget.scrollTop;
-  }, []);
+  const paneClass = (styleKey, tabId) => {
+    const base = `epos-tab-pane ${styleKey === 'pixel' ? 'px-scroll' : 'gf-scroll'}`;
+    const isSameStyle = tabTransition.style === styleKey;
+    if (activeTab === tabId) {
+      if (isSameStyle && tabTransition.active === tabId && tabTransition.dir) {
+        return `${base} is-active is-entering-${tabTransition.dir}`;
+      }
+      return `${base} is-active`;
+    }
+    if (isSameStyle && tabTransition.exiting === tabId && tabTransition.dir) {
+      return `${base} is-exiting-${tabTransition.dir}`;
+    }
+    return base;
+  };
 
   const handleOpenModalType = useCallback((type) => {
     setModal({ type });
@@ -1795,12 +1873,6 @@ export default function App() {
   const handleOpenNotifications = useCallback(() => {
     setModal({ type: 'notifications' });
   }, []);
-
-  useLayoutEffect(() => {
-    if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = scrollPosRef.current[`${uiStyle}:${activeTab}`] || 0;
-    }
-  }, [activeTab, uiStyle]);
 
   const nowMinutes = useNowMinutes(15000);
   const todayIso = getTodayIso();
@@ -1854,7 +1926,7 @@ export default function App() {
                 <img src="/icon-guofeng.png" alt="Небесный Восток" />
               </button>
               <div>
-                <div className="gf-header-title">{pageTitleMap[activeTab]}</div>
+                <div key={pageTitleMap[activeTab]} className="gf-header-title epos-title-in">{pageTitleMap[activeTab]}</div>
                 <span className="gf-jade-pill">❖ НЕБЕСНЫЙ ВОСТОК</span>
               </div>
             </div>
@@ -1870,20 +1942,16 @@ export default function App() {
           </header>
         )}
 
-        {/* Main Scroll Content */}
-        <main
-          ref={mainScrollRef}
-          onScroll={handleMainScroll}
-          className={uiStyle === 'pixel' ? 'px-scroll' : 'gf-scroll'}
-        >
+        {/* Native-grade stacked scroll viewports: zero display:none teardown, zero scroll jump, smooth crossfade */}
+        <main className="epos-tab-stage">
           {uiStyle === 'pixel' ? (
             <>
               {(mountedTabs['pixel:diary'] || activeTab === 'diary') && (
                 <div
                   key="px-diary"
-                  style={{ display: activeTab === 'diary' ? 'block' : 'none' }}
-                  className={activeTab === 'diary' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'diary' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'diary' || undefined}
+                  className={paneClass('pixel', 'diary')}
                 >
                   <PixelDiaryView
                     weeks={weeks}
@@ -1916,9 +1984,9 @@ export default function App() {
               {(mountedTabs['pixel:marks'] || activeTab === 'marks') && (
                 <div
                   key="px-marks"
-                  style={{ display: activeTab === 'marks' ? 'block' : 'none' }}
-                  className={activeTab === 'marks' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'marks' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'marks' || undefined}
+                  className={paneClass('pixel', 'marks')}
                 >
                   <PixelMarksView
                     marksByPeriod={eposState.marksByPeriod}
@@ -1931,9 +1999,9 @@ export default function App() {
               {(mountedTabs['pixel:attendance'] || activeTab === 'attendance') && (
                 <div
                   key="px-attendance"
-                  style={{ display: activeTab === 'attendance' ? 'block' : 'none' }}
-                  className={activeTab === 'attendance' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'attendance' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'attendance' || undefined}
+                  className={paneClass('pixel', 'attendance')}
                 >
                   <PixelCalendarView
                     attendanceDays={eposState.attendanceDays}
@@ -1946,9 +2014,9 @@ export default function App() {
               {(mountedTabs['pixel:library'] || activeTab === 'library') && (
                 <div
                   key="px-library"
-                  style={{ display: activeTab === 'library' ? 'block' : 'none' }}
-                  className={activeTab === 'library' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'library' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'library' || undefined}
+                  className={paneClass('pixel', 'library')}
                 >
                   <PixelLibraryView onOpenPortal={handleOpenUrl} />
                 </div>
@@ -1956,9 +2024,9 @@ export default function App() {
               {(mountedTabs['pixel:journal'] || activeTab === 'journal') && (
                 <div
                   key="px-journal"
-                  style={{ display: activeTab === 'journal' ? 'block' : 'none' }}
-                  className={activeTab === 'journal' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'journal' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'journal' || undefined}
+                  className={paneClass('pixel', 'journal')}
                 >
                   <PixelJournalView onShowToast={showToast} />
                 </div>
@@ -1966,9 +2034,9 @@ export default function App() {
               {(mountedTabs['pixel:profile'] || activeTab === 'profile') && (
                 <div
                   key="px-profile"
-                  style={{ display: activeTab === 'profile' ? 'block' : 'none' }}
-                  className={activeTab === 'profile' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'profile' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'profile' || undefined}
+                  className={paneClass('pixel', 'profile')}
                 >
                   <PixelProfileView
                     activeProfile={activeProfile}
@@ -2007,9 +2075,9 @@ export default function App() {
               {(mountedTabs['guofeng:diary'] || activeTab === 'diary') && (
                 <div
                   key="gf-diary"
-                  style={{ display: activeTab === 'diary' ? 'block' : 'none' }}
-                  className={activeTab === 'diary' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'diary' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'diary' || undefined}
+                  className={paneClass('guofeng', 'diary')}
                 >
                   <GuofengDiaryView
                     weeks={weeks}
@@ -2042,9 +2110,9 @@ export default function App() {
               {(mountedTabs['guofeng:marks'] || activeTab === 'marks') && (
                 <div
                   key="gf-marks"
-                  style={{ display: activeTab === 'marks' ? 'block' : 'none' }}
-                  className={activeTab === 'marks' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'marks' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'marks' || undefined}
+                  className={paneClass('guofeng', 'marks')}
                 >
                   <GuofengMarksView
                     marksByPeriod={eposState.marksByPeriod}
@@ -2057,9 +2125,9 @@ export default function App() {
               {(mountedTabs['guofeng:attendance'] || activeTab === 'attendance') && (
                 <div
                   key="gf-attendance"
-                  style={{ display: activeTab === 'attendance' ? 'block' : 'none' }}
-                  className={activeTab === 'attendance' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'attendance' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'attendance' || undefined}
+                  className={paneClass('guofeng', 'attendance')}
                 >
                   <GuofengCalendarView
                     attendanceDays={eposState.attendanceDays}
@@ -2072,9 +2140,9 @@ export default function App() {
               {(mountedTabs['guofeng:library'] || activeTab === 'library') && (
                 <div
                   key="gf-library"
-                  style={{ display: activeTab === 'library' ? 'block' : 'none' }}
-                  className={activeTab === 'library' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'library' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'library' || undefined}
+                  className={paneClass('guofeng', 'library')}
                 >
                   <GuofengLibraryView onOpenPortal={handleOpenUrl} />
                 </div>
@@ -2082,9 +2150,9 @@ export default function App() {
               {(mountedTabs['guofeng:journal'] || activeTab === 'journal') && (
                 <div
                   key="gf-journal"
-                  style={{ display: activeTab === 'journal' ? 'block' : 'none' }}
-                  className={activeTab === 'journal' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'journal' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'journal' || undefined}
+                  className={paneClass('guofeng', 'journal')}
                 >
                   <GuofengJournalView onShowToast={showToast} />
                 </div>
@@ -2092,9 +2160,9 @@ export default function App() {
               {(mountedTabs['guofeng:profile'] || activeTab === 'profile') && (
                 <div
                   key="gf-profile"
-                  style={{ display: activeTab === 'profile' ? 'block' : 'none' }}
-                  className={activeTab === 'profile' ? tabSlideClass || undefined : undefined}
-                  onAnimationEnd={activeTab === 'profile' && tabSlideClass ? handleTabAnimEnd : undefined}
+                  role="tabpanel"
+                  aria-hidden={activeTab !== 'profile' || undefined}
+                  className={paneClass('guofeng', 'profile')}
                 >
                   <GuofengProfileView
                     activeProfile={activeProfile}

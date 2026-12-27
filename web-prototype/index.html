@@ -28,6 +28,17 @@
           }
           document.documentElement.style.setProperty('--boot-bg', bg);
           document.documentElement.style.backgroundColor = bg;
+          if (b && typeof b.getSafeAreaJson === 'function') {
+            try {
+              var sa = JSON.parse(b.getSafeAreaJson() || '{}');
+              if (typeof sa.top === 'number' && sa.top >= 0) {
+                document.documentElement.style.setProperty('--safe-top', sa.top + 'px');
+              }
+              if (typeof sa.bottom === 'number' && sa.bottom >= 0) {
+                document.documentElement.style.setProperty('--safe-bottom', sa.bottom + 'px');
+              }
+            } catch (_) {}
+          }
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', bg);
         } catch (_) {}

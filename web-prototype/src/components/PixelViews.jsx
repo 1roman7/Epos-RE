@@ -189,7 +189,7 @@ export const PixelNavIcon = ({ id }) => {
 };
 
 /* ---------------- PIXEL EXPRESSIVE HEADER BAR ---------------- */
-export function PixelHeaderBar({
+export const PixelHeaderBar = memo(function PixelHeaderBar({
   pageTitle,
   activeProfile,
   currentLesson,
@@ -215,7 +215,7 @@ export function PixelHeaderBar({
           </span>
         </M3ExpressiveShape>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--px-on-surface)', lineHeight: 1.08, letterSpacing: '-0.025em', overflowWrap: 'anywhere' }}>
+          <div key={pageTitle} className="epos-title-in" style={{ fontSize: 22, fontWeight: 800, color: 'var(--px-on-surface)', lineHeight: 1.08, letterSpacing: '-0.025em', overflowWrap: 'anywhere' }}>
             {pageTitle}
           </div>
           {isSyncing ? (
@@ -282,7 +282,7 @@ export function PixelHeaderBar({
       </div>
     </header>
   );
-}
+});
 
 const PixelLessonCard = memo(function PixelLessonCard({
   lesson,
@@ -1860,8 +1860,8 @@ export const PixelProfileView = memo(function PixelProfileView({
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v30';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 30;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v31';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 31;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);

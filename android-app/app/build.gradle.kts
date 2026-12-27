@@ -48,15 +48,15 @@ android {
         applicationId = "io.github.eposre.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.6.0-v30"
+        versionCode = 31
+        versionName = "1.6.0-v31"
 
         buildConfigField("String", "GITHUB_RELEASES_REPO", quoteBuildConfig(githubReleasesRepo))
         buildConfigField("String", "OTA_CHANNEL", quoteBuildConfig(otaChannel))
         buildConfigField("String", "OTA_MANIFEST_URL", quoteBuildConfig(otaManifestUrl))
         buildConfigField("String", "REPORTS_BASE_URL", quoteBuildConfig(reportsBaseUrl))
         buildConfigField("String", "REPORTS_API_KEY", quoteBuildConfig(reportsApiKey))
-        buildConfigField("int", "BUNDLED_HOT_UI_VERSION", "30")
+        buildConfigField("int", "BUNDLED_HOT_UI_VERSION", "31")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

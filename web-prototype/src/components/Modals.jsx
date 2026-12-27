@@ -45,9 +45,9 @@ function formatDeviceDiagnosticsLine(deviceInfo, uiStyle) {
     : sdkInt > 0
       ? `Android SDK ${sdkInt}`
       : 'Web';
-  const appVerRaw = String(d.appVersionName || '1.6.0-v30').trim().replace(/^v/i, '');
-  const appVerLabel = `v${appVerRaw || '1.6.0-v30'}`;
-  const hotUiVer = Number(d.hotUiVersion || 30);
+  const appVerRaw = String(d.appVersionName || '1.6.0-v31').trim().replace(/^v/i, '');
+  const appVerLabel = `v${appVerRaw || '1.6.0-v31'}`;
+  const hotUiVer = Number(d.hotUiVersion || 31);
   const styleLabel = String(uiStyle || d.uiStyle || 'pixel').trim();
   return [deviceName, osLabel, appVerLabel, `UI v${hotUiVer}`, styleLabel].filter(Boolean).join(' · ');
 }
