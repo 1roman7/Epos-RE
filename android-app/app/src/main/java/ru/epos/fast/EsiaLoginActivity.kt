@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -20,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -27,9 +27,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +37,7 @@ import kotlinx.coroutines.launch
 class EsiaLoginActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private lateinit var palette: NativePalette
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
     private lateinit var loadingOverlay: LinearLayout
@@ -59,18 +58,12 @@ class EsiaLoginActivity : AppCompatActivity() {
             EposApiClient.buildEsiaOAuthUrl(RustCore.getOrCreateDeviceKey(this))
         }
 
-        val barColor = Color.parseColor("#704ABB")
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = barColor
-        window.navigationBarColor = Color.WHITE
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = true
-        }
+        palette = NativeThemeHelper.resolve(this)
+        NativeThemeHelper.applySystemBars(this, palette)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(barColor)
+            setBackgroundColor(palette.bg)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -86,30 +79,56 @@ class EsiaLoginActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(barColor)
-            setPadding(dp(8), dp(6), dp(12), dp(6))
+            setBackgroundColor(palette.bg)
+            setPadding(dp(12), dp(10), dp(14), dp(10))
         }
         val backBtn = Button(this).apply {
             text = "← Назад"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            textSize = 14f
+            isAllCaps = false
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            stateListAnimator = null
+            setTextColor(palette.onSecondaryContainer)
+            background = NativeThemeHelper.secondaryButtonBackground(this@EsiaLoginActivity, palette)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            minimumHeight = 0
+            minHeight = dp(36)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(36),
+            ).apply { marginEnd = dp(10) }
             setOnClickListener { finish() }
         }
         val titleTv = TextView(this).apply {
             text = if (mode == "sudir") "Вход через permkrai.ru" else "Вход через ЕСИА"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            setPadding(dp(6), 0, 0, 0)
+            setTextColor(palette.onSurface)
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            textSize = 16.5f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val headerBadge = ImageView(this).apply {
+            contentDescription = "ЭПОС"
+            NativeThemeHelper.applyScallopedLogo(this, palette, paddingDp = 5)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         }
         header.addView(backBtn)
         header.addView(titleTv)
+        header.addView(headerBadge)
         root.addView(header)
+
+        // Subtle themed header divider
+        root.addView(View(this).apply {
+            setBackgroundColor(palette.outline)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1),
+            )
+        })
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
+            NativeThemeHelper.styleHorizontalProgress(this@EsiaLoginActivity, this, palette)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
         }
         root.addView(progressBar)
@@ -194,23 +213,42 @@ class EsiaLoginActivity : AppCompatActivity() {
         loadingOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F5FFFFFF"))
+            setBackgroundColor(palette.overlayScrim)
             visibility = View.GONE
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addView(ProgressBar(this@EsiaLoginActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(12) }
+                NativeThemeHelper.tintSpinner(this, palette)
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(14) }
             })
             addView(TextView(this@EsiaLoginActivity).apply {
                 text = "Авторизация в ЭПОС..."
-                setTextColor(Color.parseColor("#333333"))
+                setTextColor(palette.onSurface)
+                typeface = Typeface.DEFAULT_BOLD
                 textSize = 15f
             })
         }
 
+        val errorCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = NativeThemeHelper.roundedCard(
+                context = this@EsiaLoginActivity,
+                fill = palette.surface,
+                radiusDp = if (palette.isGuofeng) 18f else 28f,
+                strokeColor = if (palette.isGuofeng) palette.heroCardBorder else palette.outline,
+                strokeDp = if (palette.isGuofeng) 1.5f else 1f,
+            )
+            setPadding(dp(24), dp(26), dp(24), dp(24))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
         errorMessageTv = TextView(this).apply {
-            setTextColor(Color.parseColor("#444444"))
-            textSize = 14.5f
+            setTextColor(palette.onSurfaceVariant)
+            textSize = 14f
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -221,53 +259,47 @@ class EsiaLoginActivity : AppCompatActivity() {
         val retryBtn = Button(this).apply {
             text = "Повторить"
             textSize = 14.5f
-            isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(barColor)
-                cornerRadius = dp(10).toFloat()
+            NativeThemeHelper.styleDialogButton(this, isPrimary = true, palette = palette)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                bottomMargin = dp(10)
             }
-            layoutParams = LinearLayout.LayoutParams(dp(220), dp(46)).apply { bottomMargin = dp(10) }
             setOnClickListener { retryLogin() }
         }
 
         val errorBackBtn = Button(this).apply {
             text = "Назад"
             textSize = 14f
-            isAllCaps = false
-            setTextColor(barColor)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F3EEFB"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#D5C4F3"))
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(220), dp(44))
+            typeface = Typeface.DEFAULT_BOLD
+            NativeThemeHelper.styleDialogButton(this, isPrimary = false, palette = palette)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
             setOnClickListener { finish() }
         }
+
+        errorCard.addView(TextView(this).apply {
+            text = "Не удалось завершить вход"
+            setTextColor(palette.onSurface)
+            textSize = 19f
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        })
+        errorCard.addView(errorMessageTv)
+        errorCard.addView(retryBtn)
+        errorCard.addView(errorBackBtn)
 
         errorOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(28), dp(24), dp(28), dp(24))
+            setBackgroundColor(palette.bg)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
             visibility = View.GONE
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            addView(TextView(this@EsiaLoginActivity).apply {
-                text = "Не удалось завершить вход"
-                setTextColor(Color.parseColor("#1D1B20"))
-                textSize = 18f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = dp(8) }
-            })
-            addView(errorMessageTv)
-            addView(retryBtn)
-            addView(errorBackBtn)
+            addView(errorCard)
         }
 
         contentFrame.addView(webView)
@@ -533,7 +565,7 @@ class EsiaLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = NativeThemeHelper.dp(this, v)
 
     override fun onDestroy() {
         scope.cancel()

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -25,9 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,13 +34,12 @@ import kotlinx.coroutines.launch
 class LoginActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(Dispatchers.Main + Job())
-    private lateinit var loginInput: EditText
-    private lateinit var passInput: EditText
-    private lateinit var errorCard: TextView
-    private lateinit var loginBtn: Button
-    private lateinit var directAuthPanel: LinearLayout
+    private lateinit var palette: NativePalette
     private lateinit var progressOverlay: LinearLayout
-    private var passVisible = false
+    private var credentialsDialog: AlertDialog? = null
+    private var dialogErrorCard: TextView? = null
+    private var dialogLoginBtn: Button? = null
+    private var authInFlight = false
 
     private val registrationLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -52,9 +48,6 @@ class LoginActivity : AppCompatActivity() {
             val regLogin = result.data?.getStringExtra("reg_login").orEmpty()
             val regPass = result.data?.getStringExtra("reg_password").orEmpty()
             if (regLogin.isNotBlank() && regPass.isNotBlank()) {
-                directAuthPanel.visibility = View.VISIBLE
-                loginInput.setText(regLogin)
-                passInput.setText(regPass)
                 performPasswordLogin(regLogin, regPass)
             }
         }
@@ -76,17 +69,11 @@ class LoginActivity : AppCompatActivity() {
             return
         }
 
-        val purple = Color.parseColor("#704ABB")
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = purple
-        window.navigationBarColor = Color.WHITE
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = true
-        }
+        palette = NativeThemeHelper.resolve(this)
+        NativeThemeHelper.applySystemBars(this, palette)
 
         val rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(palette.bg)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -98,28 +85,6 @@ class LoginActivity : AppCompatActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-
-        // Background: official school doodle wallpaper + curved #704ABB wave
-        val bgDoodle = ImageView(this).apply {
-            setImageResource(R.drawable.bg_main)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            )
-        }
-        val topWaveBg = ImageView(this).apply {
-            setImageResource(R.drawable.ic_bg_menu_shape)
-            scaleType = ImageView.ScaleType.FIT_XY
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                dp(520),
-            ).apply {
-                gravity = Gravity.TOP
-            }
-        }
-        rootFrame.addView(bgDoodle)
-        rootFrame.addView(topWaveBg)
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -133,50 +98,111 @@ class LoginActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(28), dp(28), dp(20))
+            setPadding(dp(20), dp(14), dp(20), dp(18))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
         }
 
-        val logoIv = ImageView(this).apply {
-            setImageResource(R.drawable.ic_logo)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = "ЭПОС"
-            layoutParams = LinearLayout.LayoutParams(dp(94), dp(94)).apply {
-                topMargin = dp(10)
-                bottomMargin = dp(18)
-            }
-        }
-        content.addView(logoIv)
-
-        val titleTv = TextView(this).apply {
-            text = "ЭЛЕКТРОННАЯ\nПЕРМСКАЯ\nОБРАЗОВАТЕЛЬНАЯ\nСИСТЕМА"
-            gravity = Gravity.CENTER
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-            setLineSpacing(dp(4).toFloat(), 1f)
-            setTextColor(Color.WHITE)
+        // Top bar: small 12-petal scalloped badge + "ЭПОС" / "Вход в систему"
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
+                bottomMargin = dp(20)
+            }
+        }
+        val miniBadge = ImageView(this).apply {
+            contentDescription = "ЭПОС"
+            NativeThemeHelper.applyScallopedLogo(this, palette, paddingDp = 7)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginEnd = dp(12)
+            }
+        }
+        val brandCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        brandCol.addView(TextView(this).apply {
+            text = "ЭПОС"
+            textSize = 18f
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            setTextColor(palette.onSurface)
+            includeFontPadding = false
+        })
+        brandCol.addView(TextView(this).apply {
+            text = "Вход в систему"
+            textSize = 12.5f
+            setTextColor(palette.onSurfaceVariant)
+            setPadding(0, dp(1), 0, 0)
+        })
+        topBar.addView(miniBadge)
+        topBar.addView(brandCol)
+        content.addView(topBar)
+
+        // Hero card (Cobalt 32dp rounded card in Pixel, double gold-bordered sapphire plaque in Guofeng)
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = NativeThemeHelper.heroCardBackground(this@LoginActivity, palette)
+            setPadding(dp(24), dp(34), dp(24), dp(30))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(20)
+            }
+        }
+
+        val heroBadge = ImageView(this).apply {
+            contentDescription = "Логотип ЭПОС"
+            NativeThemeHelper.applyScallopedLogo(this, palette, paddingDp = 24)
+            layoutParams = LinearLayout.LayoutParams(dp(116), dp(116)).apply {
                 bottomMargin = dp(22)
             }
         }
-        content.addView(titleTv)
+        heroCard.addView(heroBadge)
 
-        // Primary white button "ВХОД ЧЕРЕЗ ЕСИА" (in-app WebView OAuth)
+        val heroTitle = TextView(this).apply {
+            text = "Электронная пермская\nобразовательная\nсистема"
+            gravity = Gravity.CENTER
+            textSize = 24f
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setTextColor(palette.heroTitleColor)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(18)
+            }
+        }
+        heroCard.addView(heroTitle)
+
+        // Expressive wavy divider
+        val wavyDivider = NativeThemeHelper.WavyDividerView(this, palette.wavyColor).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(132), dp(16))
+        }
+        heroCard.addView(wavyDivider)
+        content.addView(heroCard)
+
+        // Primary action button: "Вход через ЕСИА"
         val esiaPrimaryBtn = Button(this).apply {
-            text = "ВХОД ЧЕРЕЗ ЕСИА"
+            text = "Вход через ЕСИА"
             textSize = 15.5f
+            isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(purple)
-            background = roundedBox(Color.WHITE, 10, Color.parseColor("#E6DCF7"), 1)
-            elevation = dp(4).toFloat()
-            layoutParams = LinearLayout.LayoutParams(dp(276), dp(50)).apply {
-                bottomMargin = dp(14)
+            stateListAnimator = null
+            setTextColor(palette.onPrimary)
+            background = NativeThemeHelper.primaryButtonBackground(this@LoginActivity, palette)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(54),
+            ).apply {
+                bottomMargin = dp(12)
             }
             setOnClickListener {
                 oauthLauncher.launch(Intent(this@LoginActivity, EsiaLoginActivity::class.java).apply {
@@ -186,66 +212,156 @@ class LoginActivity : AppCompatActivity() {
         }
         content.addView(esiaPrimaryBtn)
 
-        // Secondary pill to reveal Login/Password/Registration/permkrai.ru
-        val toggleDirectBtn = TextView(this).apply {
+        // Secondary action button: "Вход по логину / Регистрация" (opens themed modal dialog)
+        val loginDialogBtn = Button(this).apply {
             text = "Вход по логину / Регистрация"
-            textSize = 13.5f
+            textSize = 14.5f
+            isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            background = roundedBox(Color.parseColor("#2AFFFFFF"), 18, Color.parseColor("#66FFFFFF"), 1)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(14)
-            }
-        }
-        content.addView(toggleDirectBtn)
-
-        // Collapsible Classic Login/Password + Registration card
-        directAuthPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = roundedBox(Color.WHITE, 14, Color.parseColor("#E1DCEB"), 1)
-            elevation = dp(6).toFloat()
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            stateListAnimator = null
+            setTextColor(palette.onSecondaryContainer)
+            background = NativeThemeHelper.secondaryButtonBackground(this@LoginActivity, palette)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(50),
+            ).apply {
                 bottomMargin = dp(16)
             }
+            setOnClickListener { showCredentialsDialog() }
         }
+        content.addView(loginDialogBtn)
+
+        content.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+
+        // Footer version + links
+        content.addView(TextView(this).apply {
+            text = "Версия ${BuildConfig.VERSION_NAME}"
+            textSize = 13f
+            setTextColor(palette.muted)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+        })
+
+        content.addView(TextView(this).apply {
+            text = "Политика конфиденциальности"
+            textSize = 13.5f
+            setTextColor(palette.onSurfaceVariant)
+            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(4))
+            setOnClickListener {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EposApiClient.TERMS_URL))) }
+            }
+        })
+
+        content.addView(TextView(this).apply {
+            text = "Написать в техподдержку"
+            textSize = 13.5f
+            setTextColor(palette.onSurfaceVariant)
+            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+            setOnClickListener { showSupportDialog() }
+        })
+
+        // Full-screen loading overlay
+        progressOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            isClickable = true
+            setBackgroundColor(palette.overlayScrim)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            addView(ProgressBar(this@LoginActivity).apply {
+                NativeThemeHelper.tintSpinner(this, palette)
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(14) }
+            })
+            addView(TextView(this@LoginActivity).apply {
+                text = "Авторизация в ЭПОС..."
+                setTextColor(palette.onSurface)
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+        }
+
+        scroll.addView(content)
+        rootFrame.addView(scroll)
+        rootFrame.addView(progressOverlay)
+        setContentView(rootFrame)
+
+        val expiredNotice = intent?.getStringExtra("session_expired_notice").orEmpty()
+        if (expiredNotice.isNotBlank()) {
+            Toast.makeText(this, expiredNotice, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showCredentialsDialog() {
+        var passVisible = false
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+        }
+
+        container.addView(TextView(this).apply {
+            text = "Вход по логину"
+            textSize = 20f
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            setTextColor(palette.onSurface)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) }
+        })
+        container.addView(TextView(this).apply {
+            text = "Используйте логин и пароль ЭПОС, permkrai.ru или регистрацию"
+            textSize = 13f
+            setTextColor(palette.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(14) }
+        })
 
         val loginBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox(Color.parseColor("#F2F6F7"), 8, Color.parseColor("#E1EAEB"), 1)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            }
+            background = NativeThemeHelper.inputBoxBackground(this@LoginActivity, palette)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
         }
         loginBox.addView(TextView(this).apply {
             text = "Логин"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#6F757B"))
+            setTextColor(palette.muted)
         })
-        loginInput = EditText(this).apply {
+        val loginInput = EditText(this).apply {
             hint = "Введите логин ЭПОС"
             background = null
             textSize = 15f
-            setTextColor(Color.BLACK)
-            setHintTextColor(Color.parseColor("#9AA2A8"))
+            setTextColor(palette.onSurface)
+            setHintTextColor(palette.muted)
             isSingleLine = true
             setPadding(0, dp(3), 0, dp(2))
         }
         loginBox.addView(loginInput)
-        directAuthPanel.addView(loginBox)
+        container.addView(loginBox)
 
         val passWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox(Color.parseColor("#F2F6F7"), 8, Color.parseColor("#E1EAEB"), 1)
-            setPadding(dp(12), dp(6), dp(6), dp(6))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            }
+            background = NativeThemeHelper.inputBoxBackground(this@LoginActivity, palette)
+            setPadding(dp(14), dp(8), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
         }
         val passCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -254,14 +370,14 @@ class LoginActivity : AppCompatActivity() {
         passCol.addView(TextView(this).apply {
             text = "Пароль"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#6F757B"))
+            setTextColor(palette.muted)
         })
-        passInput = EditText(this).apply {
+        val passInput = EditText(this).apply {
             hint = "Введите пароль"
             background = null
             textSize = 15f
-            setTextColor(Color.BLACK)
-            setHintTextColor(Color.parseColor("#9AA2A8"))
+            setTextColor(palette.onSurface)
+            setHintTextColor(palette.muted)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setPadding(0, dp(3), 0, dp(2))
@@ -270,8 +386,9 @@ class LoginActivity : AppCompatActivity() {
 
         val togglePassBtn = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_view)
-            setColorFilter(Color.parseColor("#6F757B"))
+            setColorFilter(palette.onSurfaceVariant)
             setBackgroundColor(Color.TRANSPARENT)
+            contentDescription = "Показать пароль"
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener {
                 passVisible = !passVisible
@@ -285,48 +402,61 @@ class LoginActivity : AppCompatActivity() {
         }
         passWrap.addView(passCol)
         passWrap.addView(togglePassBtn)
-        directAuthPanel.addView(passWrap)
+        container.addView(passWrap)
 
-        errorCard = TextView(this).apply {
+        val errorCard = TextView(this).apply {
             visibility = View.GONE
-            background = roundedBox(Color.parseColor("#FFF2F1"), 8, Color.parseColor("#FC685B"), 1)
-            setTextColor(Color.parseColor("#C62828"))
+            background = NativeThemeHelper.roundedCard(
+                context = this@LoginActivity,
+                fill = palette.errorBg,
+                radiusDp = if (palette.isGuofeng) 10f else 14f,
+                strokeColor = palette.errorBorder,
+                strokeDp = 1f,
+            )
+            setTextColor(palette.errorText)
             textSize = 13f
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10)
-            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
         }
-        directAuthPanel.addView(errorCard)
+        container.addView(errorCard)
+        dialogErrorCard = errorCard
 
-        loginBtn = Button(this).apply {
+        val submitBtn = Button(this).apply {
             text = "Войти"
-            textSize = 15.5f
-            isAllCaps = false
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            background = roundedBox(Color.parseColor("#00AFC6"), 22, Color.parseColor("#00AFC6"), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
-                bottomMargin = dp(10)
-            }
+            isEnabled = !authInFlight
+            NativeThemeHelper.styleDialogButton(this, isPrimary = true, palette = palette)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48),
+            ).apply { bottomMargin = dp(10) }
             setOnClickListener {
                 performPasswordLogin(loginInput.text.toString().trim(), passInput.text.toString())
             }
         }
-        directAuthPanel.addView(loginBtn)
+        container.addView(submitBtn)
+        dialogLoginBtn = submitBtn
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(6) }
         }
         val sudirBtn = Button(this).apply {
             text = "permkrai.ru"
-            textSize = 12.5f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#00AFC6"))
-            background = roundedBox(Color.parseColor("#EAF8FA"), 18, Color.parseColor("#B5E8F0"), 1)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            NativeThemeHelper.styleDialogButton(this, isPrimary = false, palette = palette)
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
             setOnClickListener {
+                credentialsDialog?.dismiss()
                 oauthLauncher.launch(Intent(this@LoginActivity, EsiaLoginActivity::class.java).apply {
                     putExtra("oauth_mode", "sudir")
                 })
@@ -334,95 +464,59 @@ class LoginActivity : AppCompatActivity() {
         }
         val regBtn = Button(this).apply {
             text = "Регистрация"
-            textSize = 12.5f
-            isAllCaps = false
-            setTextColor(purple)
-            background = roundedBox(Color.parseColor("#F3EEFB"), 18, Color.parseColor("#D5C4F3"), 1)
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(6) }
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            NativeThemeHelper.styleDialogButton(this, isPrimary = false, palette = palette)
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(6) }
             setOnClickListener {
+                credentialsDialog?.dismiss()
                 registrationLauncher.launch(Intent(this@LoginActivity, RegistrationActivity::class.java))
             }
         }
         actionRow.addView(sudirBtn)
         actionRow.addView(regBtn)
-        directAuthPanel.addView(actionRow)
+        container.addView(actionRow)
 
-        toggleDirectBtn.setOnClickListener {
-            directAuthPanel.visibility = if (directAuthPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val closeBtn = TextView(this).apply {
+            text = "Закрыть"
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            setTextColor(palette.muted)
+            setPadding(dp(8), dp(8), dp(8), dp(2))
+            setOnClickListener { credentialsDialog?.dismiss() }
         }
-        content.addView(directAuthPanel)
+        container.addView(closeBtn)
 
-        content.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        })
+        credentialsDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
+            .setView(container)
+            .create()
+        dialog.setOnShowListener {
+            NativeThemeHelper.styleAlertDialog(this, dialog, palette)
+        }
+        dialog.setOnDismissListener {
+            dialogErrorCard = null
+            dialogLoginBtn = null
+            if (credentialsDialog === dialog) credentialsDialog = null
+        }
+        credentialsDialog = dialog
+        dialog.show()
+    }
 
-        content.addView(TextView(this).apply {
-            text = "Версия ${BuildConfig.VERSION_NAME}"
-            textSize = 13.5f
-            setTextColor(Color.parseColor("#333333"))
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), dp(4))
-        })
-
-        content.addView(TextView(this).apply {
-            text = "Политика конфиденциальности"
-            textSize = 13.5f
-            setTextColor(Color.parseColor("#333333"))
-            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setOnClickListener {
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EposApiClient.TERMS_URL))) }
-            }
-        })
-
-        content.addView(TextView(this).apply {
-            text = "Написать в техподдержку"
-            textSize = 13.5f
-            setTextColor(Color.parseColor("#333333"))
-            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(8))
-            setOnClickListener {
-                AlertDialog.Builder(this@LoginActivity)
-                    .setTitle("Техподдержка ЭПОС")
-                    .setMessage(
-                        "Войдите через кнопку «ВХОД ЧЕРЕЗ ЕСИА» с подтверждённой учётной записью Госуслуг (ЕСИА).\n\n" +
-                            "Если привязка ещё не настроена или нужен вход по логину/паролю — откройте «Вход по логину / Регистрация»."
-                    )
-                    .setPositiveButton("Закрыть", null)
-                    .show()
-            }
-        })
-
-        progressOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#E6FFFFFF"))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
+    private fun showSupportDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Техподдержка ЭПОС")
+            .setMessage(
+                "Войдите через кнопку «Вход через ЕСИА» с подтверждённой учётной записью Госуслуг (ЕСИА).\n\n" +
+                    "Если привязка ещё не настроена или нужен вход по логину/паролю — откройте «Вход по логину / Регистрация».\n\n" +
+                    "Связь с разработчиком: @lx_lox3"
             )
-            addView(ProgressBar(this@LoginActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(12) }
-            })
-            addView(TextView(this@LoginActivity).apply {
-                text = "Авторизация в ЭПОС..."
-                setTextColor(Color.parseColor("#333333"))
-                textSize = 15f
-            })
+            .setPositiveButton("Закрыть", null)
+            .create()
+        dialog.setOnShowListener {
+            NativeThemeHelper.styleAlertDialog(this, dialog, palette)
         }
-
-        scroll.addView(content)
-        rootFrame.addView(scroll)
-        rootFrame.addView(progressOverlay)
-        setContentView(rootFrame)
-
-        val expiredNotice = intent?.getStringExtra("session_expired_notice").orEmpty()
-        if (expiredNotice.isNotBlank()) {
-            Toast.makeText(this, expiredNotice, Toast.LENGTH_LONG).show()
-        }
+        dialog.show()
     }
 
     override fun onResume() {
@@ -441,15 +535,18 @@ class LoginActivity : AppCompatActivity() {
             showError("Введите пароль")
             return
         }
-        errorCard.visibility = View.GONE
+        authInFlight = true
+        dialogErrorCard?.visibility = View.GONE
+        dialogLoginBtn?.isEnabled = false
         progressOverlay.visibility = View.VISIBLE
-        loginBtn.isEnabled = false
 
         scope.launch {
             val outcome = EposApiClient.loginWithPassword(this@LoginActivity, login, password)
+            authInFlight = false
             progressOverlay.visibility = View.GONE
-            loginBtn.isEnabled = true
+            dialogLoginBtn?.isEnabled = true
             if (outcome.success) {
+                credentialsDialog?.dismiss()
                 openMainActivity()
             } else {
                 showError(outcome.message)
@@ -458,8 +555,13 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun showError(msg: String) {
-        errorCard.text = msg
-        errorCard.visibility = View.VISIBLE
+        val card = dialogErrorCard
+        if (card != null && credentialsDialog?.isShowing == true) {
+            card.text = msg
+            card.visibility = View.VISIBLE
+        } else {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openMainActivity() {
@@ -469,16 +571,10 @@ class LoginActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun roundedBox(fill: Int, radiusDp: Int, strokeColor: Int, strokeDp: Int): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = dp(radiusDp).toFloat()
-            if (strokeDp > 0) setStroke(dp(strokeDp), strokeColor)
-        }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = NativeThemeHelper.dp(this, v)
 
     override fun onDestroy() {
+        credentialsDialog?.dismiss()
         scope.cancel()
         super.onDestroy()
     }

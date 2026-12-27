@@ -3,7 +3,7 @@ package ru.epos.fast
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -16,17 +16,17 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 
 class RegistrationActivity : AppCompatActivity() {
 
+    private lateinit var palette: NativePalette
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
 
@@ -34,18 +34,12 @@ class RegistrationActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val topPurple = Color.parseColor("#704ABB")
-        window.statusBarColor = topPurple
-        window.navigationBarColor = Color.WHITE
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = true
-        }
+        palette = NativeThemeHelper.resolve(this)
+        NativeThemeHelper.applySystemBars(this, palette)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(topPurple)
+            setBackgroundColor(palette.bg)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -61,28 +55,49 @@ class RegistrationActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(topPurple)
-            setPadding(dp(12), dp(10), dp(16), dp(10))
+            setBackgroundColor(palette.bg)
+            setPadding(dp(12), dp(10), dp(14), dp(10))
         }
         val backBtn = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
+            setColorFilter(palette.onSecondaryContainer)
+            background = NativeThemeHelper.secondaryButtonBackground(this@RegistrationActivity, palette)
+            contentDescription = "Закрыть"
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginEnd = dp(10)
+            }
             setOnClickListener { finish() }
         }
         val titleTv = TextView(this).apply {
             text = "Регистрация в ЭПОС"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding(dp(10), 0, 0, 0)
+            setTextColor(palette.onSurface)
+            typeface = Typeface.create(if (palette.isGuofeng) "serif" else "sans-serif", Typeface.BOLD)
+            textSize = 17f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val headerBadge = ImageView(this).apply {
+            contentDescription = "ЭПОС"
+            NativeThemeHelper.applyScallopedLogo(this, palette, paddingDp = 5)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
         }
         header.addView(backBtn)
         header.addView(titleTv)
+        header.addView(headerBadge)
         root.addView(header)
+
+        root.addView(View(this).apply {
+            setBackgroundColor(palette.outline)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1),
+            )
+        })
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             visibility = View.GONE
+            NativeThemeHelper.styleHorizontalProgress(this@RegistrationActivity, this, palette)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
         }
         root.addView(progressBar)
@@ -153,7 +168,7 @@ class RegistrationActivity : AppCompatActivity() {
         }
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = NativeThemeHelper.dp(this, v)
 
     override fun onDestroy() {
         webView.destroy()

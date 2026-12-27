@@ -426,9 +426,9 @@ export default function App() {
       } catch (_) {}
     }
     return {
-      appVersionName: '1.6.0-v28',
-      appVersionCode: 28,
-      hotUiVersion: 28,
+      appVersionName: '1.6.0-v29',
+      appVersionCode: 29,
+      hotUiVersion: 29,
       uiStyle: 'pixel',
       androidVersion: '',
       sdkInt: 0,
@@ -443,8 +443,8 @@ export default function App() {
   const deviceInfo = useMemo(
     () => ({
       ...baseDeviceInfo,
-      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v28',
-      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 28),
+      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v29',
+      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 29),
       uiStyle,
     }),
     [baseDeviceInfo, updateState?.currentVersionName, updateState?.activeHotUiVersion, uiStyle]

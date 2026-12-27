@@ -151,7 +151,7 @@ export default function AboutFooter({
               overflowWrap: 'anywhere',
             }}
           >
-            Независимый форк · @epos_perm
+            Независимый форк
           </span>
         </div>
 
@@ -170,6 +170,36 @@ export default function AboutFooter({
           <IconChevron dir="right" size={14} />
         </span>
       </button>
+
+      {/* Always-visible community & source links (clean siblings outside <button>) */}
+      <div
+        style={{
+          marginTop: 8,
+          paddingTop: 8,
+          borderTop: t.divider,
+          fontSize: 11.5,
+          color: t.bodyColor,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 12,
+          rowGap: 2,
+          minWidth: 0,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span>Канал:</span>
+          {renderAnchor('@epos_perm', 'https://t.me/epos_perm', t.link)}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span>Связь:</span>
+          {renderAnchor('@lx_lox3', 'https://t.me/lx_lox3', t.link)}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span>GitHub:</span>
+          {renderAnchor('github.com/1roman7/Epos-RE', 'https://github.com/1roman7/Epos-RE', t.subtleLink)}
+        </span>
+      </div>
 
       <ExpandablePanel expanded={open}>
         <div
@@ -239,43 +269,6 @@ export default function AboutFooter({
               {OFFICIAL_LINKS.map((item) =>
                 renderAnchor(item.label, item.href, t.link, { nowrap: item.nowrap })
               )}
-            </div>
-          </div>
-
-          <div
-            style={{
-              borderTop: t.divider,
-              paddingTop: 9,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-              minWidth: 0,
-            }}
-          >
-            <div
-              style={{
-                fontSize: 11.5,
-                color: t.bodyColor,
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                columnGap: 12,
-                rowGap: 2,
-                minWidth: 0,
-              }}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                <span>Канал:</span>
-                {renderAnchor('@epos_perm', 'https://t.me/epos_perm', t.link)}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                <span>Связь:</span>
-                {renderAnchor('@lx_lox3', 'https://t.me/lx_lox3', t.link)}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                <span>GitHub:</span>
-                {renderAnchor('github.com/1roman7/Epos-RE', 'https://github.com/1roman7/Epos-RE', t.subtleLink)}
-              </span>
             </div>
           </div>
         </div>

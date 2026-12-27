@@ -1242,6 +1242,53 @@
   color: var(--px-on-surface);
   border-radius: 999px;
 }
+.app-device.theme-pixel .primary-btn {
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+  border: none;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.app-device.theme-pixel .secondary-btn {
+  background: var(--px-secondary-container);
+  color: var(--px-on-secondary-container);
+  border: 1px solid var(--px-outline-variant);
+  border-radius: 999px;
+  font-weight: 700;
+}
+.app-device.theme-pixel .chip-btn {
+  background: var(--px-surface-container-high);
+  color: var(--px-on-surface-variant);
+  border: 1px solid var(--px-outline);
+  border-radius: 999px;
+}
+.app-device.theme-pixel .chip-btn.active {
+  background: var(--px-primary-container);
+  color: var(--px-on-primary-container);
+  border-color: transparent;
+}
+.app-device.theme-pixel .segmented {
+  background: var(--px-surface-container-high);
+  border: 1px solid var(--px-outline);
+  border-radius: 999px;
+  padding: 3px;
+}
+.app-device.theme-pixel .seg-btn {
+  color: var(--px-on-surface-variant);
+  border-radius: 999px;
+}
+.app-device.theme-pixel .seg-btn.active {
+  background: var(--px-primary);
+  color: var(--px-on-primary);
+  box-shadow: none;
+}
+.app-device.theme-pixel input,
+.app-device.theme-pixel textarea {
+  background: var(--px-surface);
+  color: var(--px-on-surface);
+  border-color: var(--px-outline);
+  border-radius: 16px;
+}
 .app-device.theme-pixel .toast {
   background: var(--px-on-surface);
   color: var(--px-bg);

@@ -1265,8 +1265,8 @@ export function GuofengProfileView({
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v28';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 28;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v29';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 29;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);

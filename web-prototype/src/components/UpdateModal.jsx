@@ -190,8 +190,6 @@ export default function UpdateModal({
           ...t.cardStyle,
         }}
       >
-        {t.topAccent && <div style={{ height: 4, background: '#704ABB', width: '100%' }} />}
-
         <div style={{ padding: '18px 18px 17px', display: 'flex', flexDirection: 'column', gap: 13, minWidth: 0 }}>
           {/* Header: Theme-adapted App Emblem + Title + Version/Size Pill */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
