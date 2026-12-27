@@ -428,7 +428,7 @@ export default function App() {
     return {
       appVersionName: '1.6.0-v28',
       appVersionCode: 28,
-      hotUiVersion: 27,
+      hotUiVersion: 28,
       uiStyle: 'pixel',
       androidVersion: '',
       sdkInt: 0,
@@ -444,7 +444,7 @@ export default function App() {
     () => ({
       ...baseDeviceInfo,
       appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v28',
-      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 27),
+      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 28),
       uiStyle,
     }),
     [baseDeviceInfo, updateState?.currentVersionName, updateState?.activeHotUiVersion, uiStyle]

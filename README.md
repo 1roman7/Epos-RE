@@ -4,7 +4,7 @@
 
 ## Скачать
 
-**[Скачать Epos-RE (APK)](https://github.com/1roman7/Epos-RE/releases/latest/download/Epos-RE.apk)**
+**[Скачать Epos-RE (APK)](https://github.com/1roman7/Epos-RE/releases/latest/download/Epos-RE.apk)** · **[Telegram-канал](https://t.me/epos_perm)**
 
 Android 8.0+ · `io.github.eposre.app`
 
@@ -24,4 +24,4 @@ Android 8.0+ · `io.github.eposre.app`
 
 - Неофициальный клиент, не связан с оригинальным приложением ЭПОС (`ru.permkrai.school`).
 - Оператор оригинального ЭПОС: Министерство информационного развития и связи Пермского края (Постановление Правительства Пермского края от 30.09.2020 № 730-п). Официальные ресурсы: [edu-epos.permkrai.ru](https://edu-epos.permkrai.ru) · [uchebnik.permkrai.ru](https://uchebnik.permkrai.ru) · `uchebnik@permkrai.ru` · `8-800-505-89-66`.
-- Контакты: [@lx_lox3](https://t.me/lx_lox3) · [github.com/1roman7/Epos-RE](https://github.com/1roman7/Epos-RE)
+- Канал: [@epos_perm](https://t.me/epos_perm) · Связь: [@lx_lox3](https://t.me/lx_lox3) · [github.com/1roman7/Epos-RE](https://github.com/1roman7/Epos-RE)

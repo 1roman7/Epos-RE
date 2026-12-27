@@ -56,7 +56,7 @@ android {
         buildConfigField("String", "OTA_MANIFEST_URL", quoteBuildConfig(otaManifestUrl))
         buildConfigField("String", "REPORTS_BASE_URL", quoteBuildConfig(reportsBaseUrl))
         buildConfigField("String", "REPORTS_API_KEY", quoteBuildConfig(reportsApiKey))
-        buildConfigField("int", "BUNDLED_HOT_UI_VERSION", "27")
+        buildConfigField("int", "BUNDLED_HOT_UI_VERSION", "28")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

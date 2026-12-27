@@ -151,7 +151,7 @@ export default function AboutFooter({
               overflowWrap: 'anywhere',
             }}
           >
-            Независимый форк · @lx_lox3
+            Независимый форк · @epos_perm
           </span>
         </div>
 
@@ -265,7 +265,11 @@ export default function AboutFooter({
               }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                <span>Telegram:</span>
+                <span>Канал:</span>
+                {renderAnchor('@epos_perm', 'https://t.me/epos_perm', t.link)}
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                <span>Связь:</span>
                 {renderAnchor('@lx_lox3', 'https://t.me/lx_lox3', t.link)}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>

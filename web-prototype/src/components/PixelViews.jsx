@@ -1859,7 +1859,7 @@ export function PixelProfileView({
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
   const currentVersionName = updateState?.currentVersionName || '1.6.0-v28';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 27;
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 28;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);
@@ -2293,6 +2293,20 @@ export function PixelProfileView({
             click: () => onOpenModal('voice'),
           },
           {
+            label: 'Telegram-канал',
+            sub: 'Новости и обновления · @epos_perm',
+            icon: (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M21.9 4.4c.3-1.2-.8-2.2-2-1.7L2.6 9.5c-1.2.5-1.1 2.2.1 2.6l4.4 1.4 1.7 5.2c.3 1 1.6 1.3 2.3.5l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9L21.9 4.4zm-4.1 3.7-7.7 7-.3 3.1-1.2-3.8 9.2-6.3z" />
+              </svg>
+            ),
+            click: () => {
+              const url = 'https://t.me/epos_perm';
+              if (typeof onOpenUrl === 'function') onOpenUrl(url);
+              else if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(url, '_blank', 'noopener,noreferrer');
+            },
+          },
+          {
             label: 'Сообщить об ошибке',
             sub: 'Анонимный отчёт разработчику',
             icon: <IconUser size={16} />,
@@ -2337,7 +2351,7 @@ export function PixelProfileView({
           type="button"
           onClick={onLogout}
           className="px-group-item"
-          style={{ '--stagger': 4, textAlign: 'center', color: 'var(--px-error, #EF4444)', fontWeight: 800, fontSize: 14 }}
+          style={{ '--stagger': 5, textAlign: 'center', color: 'var(--px-error, #EF4444)', fontWeight: 800, fontSize: 14 }}
         >
           Выйти из аккаунта ЭПОС
         </button>
