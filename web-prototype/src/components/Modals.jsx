@@ -45,9 +45,9 @@ function formatDeviceDiagnosticsLine(deviceInfo, uiStyle) {
     : sdkInt > 0
       ? `Android SDK ${sdkInt}`
       : 'Web';
-  const appVerRaw = String(d.appVersionName || '1.6.0-v29').trim().replace(/^v/i, '');
-  const appVerLabel = `v${appVerRaw || '1.6.0-v29'}`;
-  const hotUiVer = Number(d.hotUiVersion || 29);
+  const appVerRaw = String(d.appVersionName || '1.6.0-v30').trim().replace(/^v/i, '');
+  const appVerLabel = `v${appVerRaw || '1.6.0-v30'}`;
+  const hotUiVer = Number(d.hotUiVersion || 30);
   const styleLabel = String(uiStyle || d.uiStyle || 'pixel').trim();
   return [deviceName, osLabel, appVerLabel, `UI v${hotUiVer}`, styleLabel].filter(Boolean).join(' · ');
 }
@@ -1201,6 +1201,142 @@ export default function Modals({
               } catch (_) {}
             }
             const deviceLine = formatDeviceDiagnosticsLine(resolvedDeviceInfo, uiStyle);
+            const reportsEnabled = Boolean(resolvedDeviceInfo?.reportsEnabled);
+
+            if (!reportsEnabled) {
+              const issueTitle = encodeURIComponent('Ошибка в Epos-RE');
+              const issueBody = encodeURIComponent(
+                `Опишите проблему:\n\nШаги для повторения:\n1. \n\nДиагностика (без личных данных):\n${deviceLine}\n`
+              );
+              const ghIssueUrl = `https://github.com/1roman7/Epos-RE/issues/new?title=${issueTitle}&body=${issueBody}`;
+              const tgUrl = 'https://t.me/lx_lox3';
+
+              const openExternal = (targetUrl) => {
+                if (typeof onOpenUrl === 'function') {
+                  onOpenUrl(targetUrl);
+                } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+                  window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                }
+              };
+
+              const handleCopyDiag = async () => {
+                try {
+                  if (navigator?.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(deviceLine);
+                  } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = deviceLine;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                  }
+                  onShowToast && onShowToast('Диагностика скопирована');
+                } catch (_) {
+                  onShowToast && onShowToast('Не удалось скопировать');
+                }
+              };
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+                  <div
+                    style={{
+                      padding: '12px 13px',
+                      borderRadius: t.cardRadius,
+                      background: t.bannerBg,
+                      border: t.bannerBorder,
+                      color: t.bannerColor,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 9,
+                      minWidth: 0,
+                    }}
+                  >
+                    <div style={{ fontSize: 13, lineHeight: 1.44, fontWeight: 500 }}>
+                      Публичная сборка Epos-RE не отправляет отчёты на приватные серверы. Чтобы сообщить об ошибке, создайте задачу в GitHub Issues или напишите в Telegram.
+                    </div>
+                    <div
+                      className="mono"
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: styleKey === 'pixel' ? 12 : Math.max(6, t.cardRadius - 4),
+                        background: t.bannerMetaBg,
+                        border: t.bannerMetaBorder,
+                        color: t.bannerMetaColor,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        lineHeight: 1.38,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {deviceLine}
+                    </div>
+                    <div style={{ fontSize: 11, opacity: 0.85, lineHeight: 1.35 }}>
+                      Имя, школа, логин и оценки в диагностику не включаются.
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyDiag}
+                    className="secondary-btn"
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: t.submitRadius,
+                      fontSize: 13,
+                      fontWeight: 700,
+                    }}
+                  >
+                    Скопировать диагностику
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openExternal(ghIssueUrl)}
+                    style={{
+                      width: '100%',
+                      padding: '12px 16px',
+                      borderRadius: t.submitRadius,
+                      background: t.submitBg,
+                      border: t.submitBorder,
+                      color: t.submitColor,
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    Открыть GitHub Issues
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openExternal(tgUrl)}
+                    style={{
+                      width: '100%',
+                      padding: '11px 16px',
+                      borderRadius: t.submitRadius,
+                      background: t.chipBg,
+                      border: t.chipBorder,
+                      color: styleKey === 'guofeng' ? '#E8C872' : 'var(--px-on-surface)',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    Написать в Telegram (@lx_lox3)
+                  </button>
+                </div>
+              );
+            }
 
             const clearErrors = () => {
               if (bugValidationError) setBugValidationError('');

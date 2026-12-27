@@ -89,6 +89,13 @@
   padding: 0 10px 12px;
 }
 
+.ny-b-paused,
+.ny-b-paused *,
+.ny-b-paused *::before,
+.ny-b-paused *::after {
+  animation-play-state: paused !important;
+}
+
 /* ---------- EPOS Seed Palettes: DARK ---------- */
 .app-device.theme-pixel[data-px-seed='blue'] .ny-hero-card:not(.ny-hero-card--guofeng) {
   --ny-tint: 0deg;

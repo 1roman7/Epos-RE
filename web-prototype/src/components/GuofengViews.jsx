@@ -247,7 +247,7 @@ const GuofengLessonCard = memo(function GuofengLessonCard({
 });
 
 /* ---------------- 1. ДНЕВНИК («НЕБЕСНЫЙ ВОСТОК») ---------------- */
-export function GuofengDiaryView({
+export const GuofengDiaryView = memo(function GuofengDiaryView({
   weeks,
   weekOffset,
   onChangeWeekOffset,
@@ -271,6 +271,7 @@ export function GuofengDiaryView({
   focusTarget,
   onClearFocusTarget,
   newYearTheme = true,
+  isTabActive = true,
 }) {
   const todayIso = getTodayIso();
   const [selectedIso, setSelectedIso] = useState(() => focusTarget?.dateIso || todayIso);
@@ -465,7 +466,7 @@ export function GuofengDiaryView({
       {/* Крылатая панель недели с храмовыми табличками дней 祈福牌 (или новогодняя зимняя пагода) */}
       {newYearTheme ? (
         <div className="ny-hero-card ny-hero-card--guofeng">
-          <NewYearGuofengPavilionScene showSnow dayIso={dayMeta.iso} />
+          <NewYearGuofengPavilionScene showSnow dayIso={dayMeta.iso} isPaused={!isTabActive} />
           <div className="ny-hero-content">
             <div className="ny-date-kicker">{nyDateKicker(dayMeta.iso, dayMeta.isToday)}</div>
             <button
@@ -830,10 +831,10 @@ export function GuofengDiaryView({
       <GuofengHangingBanners />
     </div>
   );
-}
+});
 
 /* ---------------- 2. ОЦЕНКИ ---------------- */
-export function GuofengMarksView({
+export const GuofengMarksView = memo(function GuofengMarksView({
   marksByPeriod,
   finalMarks,
   gradeScale,
@@ -1064,10 +1065,10 @@ export function GuofengMarksView({
       )}
     </div>
   );
-}
+});
 
 /* ---------------- 3. КАЛЕНДАРЬ (ЛУННЫЙ АЛЬМАНАХ 黄历) ---------------- */
-export function GuofengCalendarView({
+export const GuofengCalendarView = memo(function GuofengCalendarView({
   attendanceDays,
   attendanceReasons,
   onSaveAbsence,
@@ -1210,10 +1211,10 @@ export function GuofengCalendarView({
       </div>
     </div>
   );
-}
+});
 
 /* ---------------- 4. БИБЛИОТЕКА ---------------- */
-export function GuofengLibraryView({ onOpenPortal }) {
+export const GuofengLibraryView = memo(function GuofengLibraryView({ onOpenPortal }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 13, minWidth: 0 }}>
       <GuofengHeroComposite sideLabel="СВИТКИ" watermark="藏" stampCube="藏">
@@ -1233,10 +1234,10 @@ export function GuofengLibraryView({ onOpenPortal }) {
       </GuofengHeroComposite>
     </div>
   );
-}
+});
 
 /* ---------------- 5. ПРОФИЛЬ И ВЫБОР СТИЛЕЙ ---------------- */
-export function GuofengProfileView({
+export const GuofengProfileView = memo(function GuofengProfileView({
   activeProfile,
   profiles,
   onSelectProfile,
@@ -1259,14 +1260,15 @@ export function GuofengProfileView({
   onToggleNewYearTheme = null,
   onOpenSplashPreview = null,
   onOpenUrl = null,
+  reportsEnabled = false,
 }) {
   const systemGranted = notificationState ? Boolean(notificationState.systemGranted) : true;
   const needsSettings = Boolean(notificationState?.needsSettings);
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v29';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 29;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v30';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 30;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);
@@ -1583,7 +1585,7 @@ export function GuofengProfileView({
               </svg>
             ),
           },
-          { label: 'Сообщить об ошибке', sub: 'Анонимный отчёт разработчику', click: () => onOpenModal('support'), icon: null },
+          { label: 'Сообщить об ошибке', sub: reportsEnabled ? 'Анонимный отчёт разработчику' : 'GitHub Issues или Telegram', click: () => onOpenModal('support'), icon: null },
         ].map((row, idx) => (
           <button
             key={row.label}
@@ -1629,7 +1631,7 @@ export function GuofengProfileView({
       <AboutFooter variant="guofeng" onOpenUrl={onOpenUrl} />
     </div>
   );
-}
+});
 
 /* ---------------- 6. ЖУРНАЛ УЧИТЕЛЯ ---------------- */
 export function GuofengJournalView({ onShowToast }) {

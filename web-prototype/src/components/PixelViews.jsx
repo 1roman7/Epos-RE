@@ -471,7 +471,7 @@ const PixelLessonCard = memo(function PixelLessonCard({
 });
 
 /* ---------------- 1. GOOGLE PIXEL DIARY (M3 EXPRESSIVE) ---------------- */
-export function PixelDiaryView({
+export const PixelDiaryView = memo(function PixelDiaryView({
   weeks,
   weekOffset,
   onChangeWeekOffset,
@@ -495,6 +495,7 @@ export function PixelDiaryView({
   focusTarget,
   onClearFocusTarget,
   newYearTheme = true,
+  isTabActive = true,
 }) {
   const todayIso = getTodayIso();
   const [selectedIso, setSelectedIso] = useState(() => focusTarget?.dateIso || todayIso);
@@ -733,7 +734,7 @@ export function PixelDiaryView({
       {newYearTheme ? (
         /* Animated 8-layer Winter Polar Bear Hero Card (from EPOS-Bear.zip) */
         <div className="ny-hero-card">
-          <NewYearWinterBearScene showSnow dayIso={dayMeta.iso} />
+          <NewYearWinterBearScene showSnow dayIso={dayMeta.iso} isPaused={!isTabActive} />
           <div className="ny-hero-content">
             <div className="ny-date-kicker">{nyDateKicker(dayMeta.iso, dayMeta.isToday)}</div>
             <button
@@ -1195,10 +1196,10 @@ export function PixelDiaryView({
       </div>
     </div>
   );
-}
+});
 
 /* ---------------- 2. GOOGLE PIXEL MARKS (BENTO + CHART + SIMULATOR) ---------------- */
-export function PixelMarksView({ marksByPeriod, finalMarks, gradeScale, onOpenGradeToast }) {
+export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, finalMarks, gradeScale, onOpenGradeToast }) {
   const [subTab, setSubTab] = useState('all');
   const [periodIdx, setPeriodIdx] = useState(0);
   const [sortMode, setSortMode] = useState('alpha');
@@ -1511,10 +1512,10 @@ export function PixelMarksView({ marksByPeriod, finalMarks, gradeScale, onOpenGr
       )}
     </div>
   );
-}
+});
 
 /* ---------------- 3. GOOGLE PIXEL CALENDAR ---------------- */
-export function PixelCalendarView({ attendanceDays, attendanceReasons, onSaveAbsence, onDeleteAbsence }) {
+export const PixelCalendarView = memo(function PixelCalendarView({ attendanceDays, attendanceReasons, onSaveAbsence, onDeleteAbsence }) {
   const now = new Date();
   const todayIso = getTodayIso();
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -1764,10 +1765,10 @@ export function PixelCalendarView({ attendanceDays, attendanceReasons, onSaveAbs
       )}
     </div>
   );
-}
+});
 
 /* ---------------- 4. GOOGLE PIXEL LIBRARY ---------------- */
-export function PixelLibraryView({ onOpenPortal }) {
+export const PixelLibraryView = memo(function PixelLibraryView({ onOpenPortal }) {
   const portalUrl = 'https://uchebnik-epos.permkrai.ru/';
   const sections = [
     { title: 'Учебники ФГОС', sub: 'Цифровые пособия', shape: 'cookie12', fill: 'var(--px-primary-container)' },
@@ -1820,10 +1821,10 @@ export function PixelLibraryView({ onOpenPortal }) {
       </div>
     </div>
   );
-}
+});
 
 /* ---------------- 5. GOOGLE PIXEL SETTINGS & PROFILE (ANDROID 16) ---------------- */
-export function PixelProfileView({
+export const PixelProfileView = memo(function PixelProfileView({
   activeProfile,
   profiles,
   onSelectProfile,
@@ -1850,6 +1851,7 @@ export function PixelProfileView({
   onToggleNewYearTheme = null,
   onOpenSplashPreview = null,
   onOpenUrl = null,
+  reportsEnabled = false,
 }) {
   const isSpo = isCollegeProfile(activeProfile);
   const roleBadge = activeProfile?.roleLabel || (activeProfile?.role === 'teacher' ? 'Педагог' : isSpo ? 'Студент СПО' : 'Ученик');
@@ -1858,8 +1860,8 @@ export function PixelProfileView({
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v29';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 29;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v30';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 30;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);
@@ -2308,7 +2310,7 @@ export function PixelProfileView({
           },
           {
             label: 'Сообщить об ошибке',
-            sub: 'Анонимный отчёт разработчику',
+            sub: reportsEnabled ? 'Анонимный отчёт разработчику' : 'GitHub Issues или Telegram',
             icon: <IconUser size={16} />,
             click: () => onOpenModal('support'),
           },
@@ -2360,7 +2362,7 @@ export function PixelProfileView({
       <AboutFooter variant="pixel" onOpenUrl={onOpenUrl} />
     </div>
   );
-}
+});
 
 /* ---------------- 6. GOOGLE PIXEL JOURNAL ---------------- */
 export function PixelJournalView({ onShowToast }) {

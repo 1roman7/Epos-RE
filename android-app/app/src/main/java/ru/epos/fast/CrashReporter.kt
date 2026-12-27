@@ -65,6 +65,8 @@ object CrashReporter {
 
     private data class HttpReportResult(val code: Int, val body: String, val isSuccessful: Boolean)
 
+    fun hasReportsEndpoint(): Boolean = reportsEndpointUrl() != null
+
     private fun reportsEndpointUrl(): String? {
         val base = BuildConfig.REPORTS_BASE_URL.trim().trimEnd('/')
         if (!base.startsWith("https://", ignoreCase = true)) return null
@@ -108,6 +110,7 @@ object CrashReporter {
             put("brand", Build.BRAND.orEmpty())
             put("model", Build.MODEL.orEmpty())
             put("abi", Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+            put("reportsEnabled", hasReportsEndpoint())
         }
     }
 

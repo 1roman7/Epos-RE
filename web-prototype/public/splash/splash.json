@@ -46,7 +46,7 @@
   "minDisplayMs": 1550,
   "maxHoldMs": 4500,
   "exit": {
-    "durationMs": 520,
-    "scaleTo": 1.045
+    "durationMs": 560,
+    "scaleTo": 1.035
   }
 }

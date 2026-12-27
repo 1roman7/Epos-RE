@@ -1201,6 +1201,7 @@
   width: 100%;
   max-width: 100%;
   padding-bottom: calc(92px + var(--safe-bottom, 0px));
+  contain: layout style;
 }
 .app-device.theme-guofeng .gf-scroll > * {
   min-width: 0;

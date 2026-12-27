@@ -367,7 +367,7 @@ function Cabin() {
  * Theme (dark/light) and palette (cobalt/sage/terracotta/lavender) are driven
  * purely by CSS custom properties so animation phase NEVER resets on switch.
  */
-export function NewYearWinterBearScene({ showSnow = true, dayIso = '' }) {
+export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused = false }) {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   const [wave, setWave] = useState(0);
@@ -380,7 +380,7 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '' }) {
   }, [wave]);
 
   return (
-    <div className="ny-b-winter" style={{ '--ny-shift': shift }}>
+    <div className={`ny-b-winter${isPaused ? ' ny-b-paused' : ''}`} style={{ '--ny-shift': shift }}>
       <div className="ny-b-scene-canvas">
         <svg
           aria-hidden="true"
@@ -850,7 +850,7 @@ function GuofengHouseArt() {
   );
 }
 
-export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '' }) {
+export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPaused = false }) {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   const [wave, setWave] = useState(0);
@@ -863,7 +863,7 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '' }) {
   }, [wave]);
 
   return (
-    <div className="ny-b-winter ny-gf-winter" style={{ '--ny-shift': shift }}>
+    <div className={`ny-b-winter ny-gf-winter${isPaused ? ' ny-b-paused' : ''}`} style={{ '--ny-shift': shift }}>
       <div className="ny-b-scene-canvas">
         <svg
           aria-hidden="true"

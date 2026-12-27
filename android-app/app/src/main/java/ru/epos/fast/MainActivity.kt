@@ -81,6 +81,9 @@ class MainActivity : AppCompatActivity() {
     private var splashDismissed = false
     private var splashExitScheduled = false
     private var splashDismissRunnable: Runnable? = null
+    private var splashFrameWaitActive = false
+    private var postSplashStartupDone = false
+    private var postSplashRunnable: Runnable? = null
     private var webAppReadyReceived = false
     private var initialSyncTriggered = false
     private val scope = CoroutineScope(Dispatchers.Main + Job())
@@ -1279,27 +1282,60 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(wv)
     }
 
+    private fun schedulePostSplashStartup(delayMs: Long) {
+        if (postSplashStartupDone || !::rootContainer.isInitialized) return
+        postSplashRunnable?.let { rootContainer.removeCallbacks(it) }
+        val r = Runnable {
+            postSplashRunnable = null
+            if (postSplashStartupDone || isFinishing || isDestroyed) return@Runnable
+            postSplashStartupDone = true
+            otaManager.checkOnLaunch()
+            CrashReporter.flushPendingOnLaunchAsync(applicationContext)
+        }
+        postSplashRunnable = r
+        rootContainer.postDelayed(r, delayMs.coerceAtLeast(0L))
+    }
+
+    private fun waitForWebViewFramesAndDismiss() {
+        if (splashDismissed || splashFrameWaitActive || !::rootContainer.isInitialized) return
+        splashFrameWaitActive = true
+        val anchor: View = if (::webView.isInitialized) webView else rootContainer
+        anchor.postOnAnimation {
+            if (isFinishing || isDestroyed || splashDismissed) {
+                splashFrameWaitActive = false
+                return@postOnAnimation
+            }
+            anchor.postOnAnimation {
+                splashFrameWaitActive = false
+                if (!isFinishing && !isDestroyed && !splashDismissed) {
+                    dismissSplash(immediate = false)
+                }
+            }
+        }
+    }
+
     private fun scheduleSmoothSplashDismiss(respectMinDisplay: Boolean) {
         if (splashDismissed || (splashOverlay == null && splashWebView == null)) return
-        if (splashExitScheduled) return
+        if (splashExitScheduled || splashFrameWaitActive) return
         val minMs = if (respectMinDisplay) (activeSplashConfig?.minDisplayMs ?: 1400L) else 0L
         val elapsed = (SystemClock.uptimeMillis() - splashCreatedAtUptimeMs).coerceAtLeast(0L)
         val waitMs = (minMs - elapsed).coerceAtLeast(0L)
         if (waitMs <= 0L) {
-            dismissSplash(immediate = false)
+            waitForWebViewFramesAndDismiss()
             return
         }
         splashExitScheduled = true
         val r = Runnable {
             splashDismissRunnable = null
             splashExitScheduled = false
-            dismissSplash(immediate = false)
+            waitForWebViewFramesAndDismiss()
         }
         splashDismissRunnable = r
         rootContainer.postDelayed(r, waitMs)
     }
 
     private fun removeSplashViews() {
+        splashFrameWaitActive = false
         splashOverlay?.let { ov ->
             ov.animate().cancel()
             ov.stopAnimations()
@@ -1314,24 +1350,31 @@ class MainActivity : AppCompatActivity() {
             runCatching { wv.destroy() }
         }
         splashWebView = null
+        if (!isFinishing && !isDestroyed) {
+            val activeStyle = MarkNotificationHelper.normalizeStyle(RustCore.getStringPref(this, "uiStyle", "pixel"))
+            applySystemBars(activeStyle, "diary")
+            schedulePostSplashStartup(delayMs = 250L)
+        }
     }
 
     private fun dismissSplash(immediate: Boolean = false) {
         if (splashDismissed || (splashOverlay == null && splashWebView == null)) return
         splashDismissed = true
         splashExitScheduled = false
+        splashFrameWaitActive = false
         splashDismissRunnable?.let { rootContainer.removeCallbacks(it) }
         splashDismissRunnable = null
-
-        val activeStyle = MarkNotificationHelper.normalizeStyle(RustCore.getStringPref(this, "uiStyle", "pixel"))
-        applySystemBars(activeStyle, "diary")
 
         if (immediate) {
             removeSplashViews()
             return
         }
-        val dur = activeSplashConfig?.exit?.durationMs ?: 520L
-        val scaleTo = activeSplashConfig?.exit?.scaleTo ?: 1.045f
+        // Freeze canvas redraws before GPU layer fade to avoid dropped frames during exit.
+        splashOverlay?.freezeForSmoothExit()
+        schedulePostSplashStartup(delayMs = 1500L)
+
+        val dur = (activeSplashConfig?.exit?.durationMs ?: 560L).coerceAtLeast(520L)
+        val scaleTo = (activeSplashConfig?.exit?.scaleTo ?: 1.035f).coerceIn(1.0f, 1.045f)
         val interp = PathInterpolator(0.22f, 1f, 0.36f, 1f)
         val targets = listOfNotNull(splashOverlay, splashWebView)
         var pendingEnds = targets.size
@@ -1346,6 +1389,7 @@ class MainActivity : AppCompatActivity() {
                 .scaleY(scaleTo)
                 .setDuration(dur)
                 .setInterpolator(interp)
+                .withLayer()
                 .withEndAction {
                     pendingEnds--
                     if (pendingEnds <= 0) {
@@ -1380,6 +1424,9 @@ class MainActivity : AppCompatActivity() {
         cancelWatchdogAndFallback()
         splashDismissRunnable?.let { if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it) }
         splashDismissRunnable = null
+        postSplashRunnable?.let { if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it) }
+        postSplashRunnable = null
+        splashFrameWaitActive = false
         splashOverlay?.animate()?.cancel()
         splashOverlay?.stopAnimations()
         splashWebView?.animate()?.cancel()
@@ -1577,7 +1624,6 @@ class MainActivity : AppCompatActivity() {
                     initialSyncTriggered = true
                     triggerRefreshForCurrentWeek(forceFull = true, includeProgress = true, includeSecondary = true)
                 }
-                otaManager.checkOnLaunch()
             }
         }
 

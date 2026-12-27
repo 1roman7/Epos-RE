@@ -337,6 +337,8 @@ export default function App() {
     return VALID_TABS.has(tab) ? tab : 'diary';
   });
   const [navTab, setNavTab] = useState(activeTab);
+  const [mountedTabs, setMountedTabs] = useState(() => ({ [`${uiStyle}:${activeTab}`]: true }));
+  const scrollPosRef = useRef({});
   const mainScrollRef = useRef(null);
   const [parentSignedDates, setParentSignedDates] = useState({});
   const [modal, setModal] = useState(null);
@@ -426,9 +428,10 @@ export default function App() {
       } catch (_) {}
     }
     return {
-      appVersionName: '1.6.0-v29',
-      appVersionCode: 29,
-      hotUiVersion: 29,
+      appVersionName: '1.6.0-v30',
+      appVersionCode: 30,
+      hotUiVersion: 30,
+      reportsEnabled: false,
       uiStyle: 'pixel',
       androidVersion: '',
       sdkInt: 0,
@@ -443,8 +446,9 @@ export default function App() {
   const deviceInfo = useMemo(
     () => ({
       ...baseDeviceInfo,
-      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v29',
-      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 29),
+      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v30',
+      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 30),
+      reportsEnabled: Boolean(baseDeviceInfo.reportsEnabled),
       uiStyle,
     }),
     [baseDeviceInfo, updateState?.currentVersionName, updateState?.activeHotUiVersion, uiStyle]
@@ -1565,6 +1569,7 @@ export default function App() {
   }, [nativeBridge]);
 
   useEffect(() => {
+    let cleanupReady = null;
     if (nativeBridge && typeof nativeBridge.setActiveWeekRange === 'function') {
       try {
         const w = buildWeekFromOffset(weekOffsetRef.current);
@@ -1573,7 +1578,43 @@ export default function App() {
       } catch (_) {}
     }
     if (nativeBridge && typeof nativeBridge.onWebAppReady === 'function') {
-      try { nativeBridge.onWebAppReady(); } catch (_) {}
+      let cancelled = false;
+      let fired = false;
+      let timeoutId = 0;
+      let raf1 = 0;
+      let raf2 = 0;
+      const fireReady = () => {
+        if (cancelled || fired) return;
+        fired = true;
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = 0;
+        }
+        try { nativeBridge.onWebAppReady(); } catch (_) {}
+      };
+      const scheduleDoubleRaf = () => {
+        if (cancelled || fired) return;
+        if (typeof requestAnimationFrame !== 'function') {
+          fireReady();
+          return;
+        }
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(fireReady);
+        });
+      };
+      const fontsReady = typeof document !== 'undefined' ? document.fonts?.ready : null;
+      if (fontsReady && typeof fontsReady.then === 'function') {
+        timeoutId = setTimeout(scheduleDoubleRaf, 350);
+        fontsReady.then(scheduleDoubleRaf).catch(scheduleDoubleRaf);
+      } else {
+        scheduleDoubleRaf();
+      }
+      cleanupReady = () => {
+        cancelled = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        if (raf1 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf1);
+        if (raf2 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf2);
+      };
     }
     if (nativeBridge && typeof nativeBridge.consumePendingNotificationTarget === 'function') {
       try {
@@ -1594,9 +1635,12 @@ export default function App() {
     };
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', onMq);
-      return () => mq.removeEventListener('change', onMq);
+      return () => {
+        cleanupReady?.();
+        mq.removeEventListener('change', onMq);
+      };
     }
-    return undefined;
+    return () => { cleanupReady?.(); };
   }, [nativeBridge]);
 
   useEffect(() => {
@@ -1727,9 +1771,34 @@ export default function App() {
     setTabAnim((prev) => (prev.cls ? { ...prev, cls: '' } : prev));
   }, []);
 
+  useEffect(() => {
+    const key = `${uiStyle}:${activeTab}`;
+    setMountedTabs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }, [uiStyle, activeTab]);
+
+  const handleMainScroll = useCallback((e) => {
+    scrollPosRef.current[`${uiStyleRef.current}:${activeTabRef.current}`] = e.currentTarget.scrollTop;
+  }, []);
+
+  const handleOpenModalType = useCallback((type) => {
+    setModal({ type });
+  }, []);
+
+  const handleOpenSplashPreview = useCallback(() => {
+    setSplashPreviewOpen(true);
+  }, []);
+
+  const handleOpenProfile = useCallback(() => {
+    handleChangeTab('profile');
+  }, [handleChangeTab]);
+
+  const handleOpenNotifications = useCallback(() => {
+    setModal({ type: 'notifications' });
+  }, []);
+
   useLayoutEffect(() => {
     if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = 0;
+      mainScrollRef.current.scrollTop = scrollPosRef.current[`${uiStyle}:${activeTab}`] || 0;
     }
   }, [activeTab, uiStyle]);
 
@@ -1772,8 +1841,8 @@ export default function App() {
             liveState={todayLiveState}
             isSyncing={isSyncing}
             totalUnread={totalUnread}
-            onOpenNotifications={() => setModal({ type: 'notifications' })}
-            onOpenProfile={() => handleChangeTab('profile')}
+            onOpenNotifications={handleOpenNotifications}
+            onOpenProfile={handleOpenProfile}
           />
         ) : (
           <header className="gf-topbar">
@@ -1781,7 +1850,7 @@ export default function App() {
             <GuofengLanternPendant side="left" />
             <GuofengLanternPendant side="right" />
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative', zIndex: 5 }}>
-              <button onClick={() => handleChangeTab('profile')} className="gf-oct-logo" aria-label="Профиль">
+              <button onClick={handleOpenProfile} className="gf-oct-logo" aria-label="Профиль">
                 <img src="/icon-guofeng.png" alt="Небесный Восток" />
               </button>
               <div>
@@ -1791,7 +1860,7 @@ export default function App() {
             </div>
             <button
               className="gf-seal-icon-btn"
-              onClick={() => setModal({ type: 'notifications' })}
+              onClick={handleOpenNotifications}
               style={{ position: 'relative', zIndex: 5 }}
               aria-label="Уведомления"
             >
@@ -1802,167 +1871,259 @@ export default function App() {
         )}
 
         {/* Main Scroll Content */}
-        <main ref={mainScrollRef} className={uiStyle === 'pixel' ? 'px-scroll' : 'gf-scroll'}>
+        <main
+          ref={mainScrollRef}
+          onScroll={handleMainScroll}
+          className={uiStyle === 'pixel' ? 'px-scroll' : 'gf-scroll'}
+        >
           {uiStyle === 'pixel' ? (
-            <div
-              key={`px-${activeTab}`}
-              className={tabSlideClass || undefined}
-              onAnimationEnd={tabSlideClass ? handleTabAnimEnd : undefined}
-            >
-              {activeTab === 'diary' && (
-                <PixelDiaryView
-                  weeks={weeks}
-                  weekOffset={weekOffset}
-                  onChangeWeekOffset={handleChangeWeekOffset}
-                  onSelectDay={handleSelectDay}
-                  networkError={eposState.networkError}
-                  lessonsByDate={eposState.lessonsByDate}
-                  gradeScale={gradeScale}
-                  onToggleHomeworkDone={handleToggleHomeworkDone}
-                  onAddHomeworkComment={handleAddHomeworkComment}
-                  onAttachHomeworkFile={handleAttachHomeworkFile}
-                  onDownloadAttachment={handleDownloadAttachment}
-                  onOpenHomeworkHistory={handleOpenHomeworkHistory}
-                  onOpenUrl={handleOpenUrl}
-                  onOpenGradeToast={handleDiaryGradeToast}
-                  parentSignedDates={parentSignedDates}
-                  onSignAwareJournal={handleSignAwareJournal}
-                  isSyncing={isSyncing}
-                  onRefresh={handleRefreshCurrentWeek}
-                  isSpo={Boolean(activeProfile?.isSpo)}
-                  nowMinutes={nowMinutes}
-                  focusTarget={notifJumpTarget}
-                  onClearFocusTarget={clearNotifJumpTarget}
-                  newYearTheme={newYearTheme}
-                />
+            <>
+              {(mountedTabs['pixel:diary'] || activeTab === 'diary') && (
+                <div
+                  key="px-diary"
+                  style={{ display: activeTab === 'diary' ? 'block' : 'none' }}
+                  className={activeTab === 'diary' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'diary' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelDiaryView
+                    weeks={weeks}
+                    weekOffset={weekOffset}
+                    onChangeWeekOffset={handleChangeWeekOffset}
+                    onSelectDay={handleSelectDay}
+                    networkError={eposState.networkError}
+                    lessonsByDate={eposState.lessonsByDate}
+                    gradeScale={gradeScale}
+                    onToggleHomeworkDone={handleToggleHomeworkDone}
+                    onAddHomeworkComment={handleAddHomeworkComment}
+                    onAttachHomeworkFile={handleAttachHomeworkFile}
+                    onDownloadAttachment={handleDownloadAttachment}
+                    onOpenHomeworkHistory={handleOpenHomeworkHistory}
+                    onOpenUrl={handleOpenUrl}
+                    onOpenGradeToast={handleDiaryGradeToast}
+                    parentSignedDates={parentSignedDates}
+                    onSignAwareJournal={handleSignAwareJournal}
+                    isSyncing={isSyncing}
+                    onRefresh={handleRefreshCurrentWeek}
+                    isSpo={Boolean(activeProfile?.isSpo)}
+                    nowMinutes={nowMinutes}
+                    focusTarget={notifJumpTarget}
+                    onClearFocusTarget={clearNotifJumpTarget}
+                    newYearTheme={newYearTheme}
+                    isTabActive={activeTab === 'diary'}
+                  />
+                </div>
               )}
-              {activeTab === 'marks' && (
-                <PixelMarksView
-                  marksByPeriod={eposState.marksByPeriod}
-                  finalMarks={eposState.finalMarks}
-                  gradeScale={gradeScale}
-                  onOpenGradeToast={handleMarksGradeToast}
-                />
+              {(mountedTabs['pixel:marks'] || activeTab === 'marks') && (
+                <div
+                  key="px-marks"
+                  style={{ display: activeTab === 'marks' ? 'block' : 'none' }}
+                  className={activeTab === 'marks' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'marks' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelMarksView
+                    marksByPeriod={eposState.marksByPeriod}
+                    finalMarks={eposState.finalMarks}
+                    gradeScale={gradeScale}
+                    onOpenGradeToast={handleMarksGradeToast}
+                  />
+                </div>
               )}
-              {activeTab === 'attendance' && (
-                <PixelCalendarView
-                  attendanceDays={eposState.attendanceDays}
-                  attendanceReasons={eposState.attendanceReasons}
-                  onSaveAbsence={handleSaveAbsence}
-                  onDeleteAbsence={handleDeleteAbsence}
-                />
+              {(mountedTabs['pixel:attendance'] || activeTab === 'attendance') && (
+                <div
+                  key="px-attendance"
+                  style={{ display: activeTab === 'attendance' ? 'block' : 'none' }}
+                  className={activeTab === 'attendance' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'attendance' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelCalendarView
+                    attendanceDays={eposState.attendanceDays}
+                    attendanceReasons={eposState.attendanceReasons}
+                    onSaveAbsence={handleSaveAbsence}
+                    onDeleteAbsence={handleDeleteAbsence}
+                  />
+                </div>
               )}
-              {activeTab === 'library' && <PixelLibraryView onOpenPortal={handleOpenUrl} />}
-              {activeTab === 'journal' && <PixelJournalView onShowToast={showToast} />}
-              {activeTab === 'profile' && (
-                <PixelProfileView
-                  activeProfile={activeProfile}
-                  profiles={eposState.profiles}
-                  onSelectProfile={handleSelectProfile}
-                  gradeScale={gradeScale}
-                  onChangeGradeScale={handleChangeGradeScale}
-                  onSelectStyle={handleSelectStyle}
-                  themeMode={themeMode}
-                  onChangeThemeMode={handleChangeThemeMode}
-                  pixelSeed={pixelSeed}
-                  onChangePixelSeed={handleChangePixelSeed}
-                  notificationsEnabled={notificationsEnabled}
-                  notificationState={notificationState}
-                  onToggleNotifications={handleToggleNotifications}
-                  onRequestNotificationPermission={handleRequestNotificationPermission}
-                  onOpenBackgroundPollSettings={handleOpenBackgroundPollSettings}
-                  onTestNotification={handleTestNotification}
-                  onOpenModal={(type) => setModal({ type })}
-                  unreadNewsCount={unreadNewsCount}
-                  unreadChatsCount={unreadChatsCount}
-                  updateState={updateState}
-                  onCheckUpdates={handleCheckUpdates}
-                  onLogout={handleLogout}
-                  onOpenUrl={handleOpenUrl}
-                  newYearTheme={newYearTheme}
-                  onToggleNewYearTheme={handleToggleNewYearTheme}
-                  onOpenSplashPreview={isBrowserBetaPreview ? () => setSplashPreviewOpen(true) : null}
-                />
+              {(mountedTabs['pixel:library'] || activeTab === 'library') && (
+                <div
+                  key="px-library"
+                  style={{ display: activeTab === 'library' ? 'block' : 'none' }}
+                  className={activeTab === 'library' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'library' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelLibraryView onOpenPortal={handleOpenUrl} />
+                </div>
               )}
-            </div>
+              {(mountedTabs['pixel:journal'] || activeTab === 'journal') && (
+                <div
+                  key="px-journal"
+                  style={{ display: activeTab === 'journal' ? 'block' : 'none' }}
+                  className={activeTab === 'journal' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'journal' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelJournalView onShowToast={showToast} />
+                </div>
+              )}
+              {(mountedTabs['pixel:profile'] || activeTab === 'profile') && (
+                <div
+                  key="px-profile"
+                  style={{ display: activeTab === 'profile' ? 'block' : 'none' }}
+                  className={activeTab === 'profile' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'profile' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <PixelProfileView
+                    activeProfile={activeProfile}
+                    profiles={eposState.profiles}
+                    onSelectProfile={handleSelectProfile}
+                    gradeScale={gradeScale}
+                    onChangeGradeScale={handleChangeGradeScale}
+                    onSelectStyle={handleSelectStyle}
+                    themeMode={themeMode}
+                    onChangeThemeMode={handleChangeThemeMode}
+                    pixelSeed={pixelSeed}
+                    onChangePixelSeed={handleChangePixelSeed}
+                    notificationsEnabled={notificationsEnabled}
+                    notificationState={notificationState}
+                    onToggleNotifications={handleToggleNotifications}
+                    onRequestNotificationPermission={handleRequestNotificationPermission}
+                    onOpenBackgroundPollSettings={handleOpenBackgroundPollSettings}
+                    onTestNotification={handleTestNotification}
+                    onOpenModal={handleOpenModalType}
+                    unreadNewsCount={unreadNewsCount}
+                    unreadChatsCount={unreadChatsCount}
+                    updateState={updateState}
+                    onCheckUpdates={handleCheckUpdates}
+                    onLogout={handleLogout}
+                    onOpenUrl={handleOpenUrl}
+                    newYearTheme={newYearTheme}
+                    onToggleNewYearTheme={handleToggleNewYearTheme}
+                    onOpenSplashPreview={isBrowserBetaPreview ? handleOpenSplashPreview : null}
+                    reportsEnabled={Boolean(deviceInfo?.reportsEnabled)}
+                  />
+                </div>
+              )}
+            </>
           ) : (
-            <div
-              key={`gf-${activeTab}`}
-              className={tabSlideClass || undefined}
-              onAnimationEnd={tabSlideClass ? handleTabAnimEnd : undefined}
-            >
-              {activeTab === 'diary' && (
-                <GuofengDiaryView
-                  weeks={weeks}
-                  weekOffset={weekOffset}
-                  onChangeWeekOffset={handleChangeWeekOffset}
-                  onSelectDay={handleSelectDay}
-                  networkError={eposState.networkError}
-                  lessonsByDate={eposState.lessonsByDate}
-                  gradeScale={gradeScale}
-                  onToggleHomeworkDone={handleToggleHomeworkDone}
-                  onAddHomeworkComment={handleAddHomeworkComment}
-                  onAttachHomeworkFile={handleAttachHomeworkFile}
-                  onDownloadAttachment={handleDownloadAttachment}
-                  onOpenHomeworkHistory={handleOpenHomeworkHistory}
-                  onOpenUrl={handleOpenUrl}
-                  onOpenGradeToast={handleDiaryGradeToast}
-                  parentSignedDates={parentSignedDates}
-                  onSignAwareJournal={handleSignAwareJournal}
-                  isSyncing={isSyncing}
-                  onRefresh={handleRefreshCurrentWeek}
-                  isSpo={Boolean(activeProfile?.isSpo)}
-                  nowMinutes={nowMinutes}
-                  focusTarget={notifJumpTarget}
-                  onClearFocusTarget={clearNotifJumpTarget}
-                  newYearTheme={newYearTheme}
-                />
+            <>
+              {(mountedTabs['guofeng:diary'] || activeTab === 'diary') && (
+                <div
+                  key="gf-diary"
+                  style={{ display: activeTab === 'diary' ? 'block' : 'none' }}
+                  className={activeTab === 'diary' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'diary' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengDiaryView
+                    weeks={weeks}
+                    weekOffset={weekOffset}
+                    onChangeWeekOffset={handleChangeWeekOffset}
+                    onSelectDay={handleSelectDay}
+                    networkError={eposState.networkError}
+                    lessonsByDate={eposState.lessonsByDate}
+                    gradeScale={gradeScale}
+                    onToggleHomeworkDone={handleToggleHomeworkDone}
+                    onAddHomeworkComment={handleAddHomeworkComment}
+                    onAttachHomeworkFile={handleAttachHomeworkFile}
+                    onDownloadAttachment={handleDownloadAttachment}
+                    onOpenHomeworkHistory={handleOpenHomeworkHistory}
+                    onOpenUrl={handleOpenUrl}
+                    onOpenGradeToast={handleDiaryGradeToast}
+                    parentSignedDates={parentSignedDates}
+                    onSignAwareJournal={handleSignAwareJournal}
+                    isSyncing={isSyncing}
+                    onRefresh={handleRefreshCurrentWeek}
+                    isSpo={Boolean(activeProfile?.isSpo)}
+                    nowMinutes={nowMinutes}
+                    focusTarget={notifJumpTarget}
+                    onClearFocusTarget={clearNotifJumpTarget}
+                    newYearTheme={newYearTheme}
+                    isTabActive={activeTab === 'diary'}
+                  />
+                </div>
               )}
-              {activeTab === 'marks' && (
-                <GuofengMarksView
-                  marksByPeriod={eposState.marksByPeriod}
-                  finalMarks={eposState.finalMarks}
-                  gradeScale={gradeScale}
-                  onOpenGradeToast={handleMarksGradeToast}
-                />
+              {(mountedTabs['guofeng:marks'] || activeTab === 'marks') && (
+                <div
+                  key="gf-marks"
+                  style={{ display: activeTab === 'marks' ? 'block' : 'none' }}
+                  className={activeTab === 'marks' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'marks' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengMarksView
+                    marksByPeriod={eposState.marksByPeriod}
+                    finalMarks={eposState.finalMarks}
+                    gradeScale={gradeScale}
+                    onOpenGradeToast={handleMarksGradeToast}
+                  />
+                </div>
               )}
-              {activeTab === 'attendance' && (
-                <GuofengCalendarView
-                  attendanceDays={eposState.attendanceDays}
-                  attendanceReasons={eposState.attendanceReasons}
-                  onSaveAbsence={handleSaveAbsence}
-                  onDeleteAbsence={handleDeleteAbsence}
-                />
+              {(mountedTabs['guofeng:attendance'] || activeTab === 'attendance') && (
+                <div
+                  key="gf-attendance"
+                  style={{ display: activeTab === 'attendance' ? 'block' : 'none' }}
+                  className={activeTab === 'attendance' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'attendance' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengCalendarView
+                    attendanceDays={eposState.attendanceDays}
+                    attendanceReasons={eposState.attendanceReasons}
+                    onSaveAbsence={handleSaveAbsence}
+                    onDeleteAbsence={handleDeleteAbsence}
+                  />
+                </div>
               )}
-              {activeTab === 'library' && <GuofengLibraryView onOpenPortal={handleOpenUrl} />}
-              {activeTab === 'journal' && <GuofengJournalView onShowToast={showToast} />}
-              {activeTab === 'profile' && (
-                <GuofengProfileView
-                  activeProfile={activeProfile}
-                  profiles={eposState.profiles}
-                  onSelectProfile={handleSelectProfile}
-                  gradeScale={gradeScale}
-                  onChangeGradeScale={handleChangeGradeScale}
-                  onSelectStyle={handleSelectStyle}
-                  notificationsEnabled={notificationsEnabled}
-                  notificationState={notificationState}
-                  onToggleNotifications={handleToggleNotifications}
-                  onRequestNotificationPermission={handleRequestNotificationPermission}
-                  onOpenBackgroundPollSettings={handleOpenBackgroundPollSettings}
-                  onTestNotification={handleTestNotification}
-                  onOpenModal={(type) => setModal({ type })}
-                  unreadNewsCount={unreadNewsCount}
-                  unreadChatsCount={unreadChatsCount}
-                  updateState={updateState}
-                  onCheckUpdates={handleCheckUpdates}
-                  onLogout={handleLogout}
-                  onOpenUrl={handleOpenUrl}
-                  newYearTheme={newYearTheme}
-                  onToggleNewYearTheme={handleToggleNewYearTheme}
-                  onOpenSplashPreview={isBrowserBetaPreview ? () => setSplashPreviewOpen(true) : null}
-                />
+              {(mountedTabs['guofeng:library'] || activeTab === 'library') && (
+                <div
+                  key="gf-library"
+                  style={{ display: activeTab === 'library' ? 'block' : 'none' }}
+                  className={activeTab === 'library' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'library' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengLibraryView onOpenPortal={handleOpenUrl} />
+                </div>
               )}
-            </div>
+              {(mountedTabs['guofeng:journal'] || activeTab === 'journal') && (
+                <div
+                  key="gf-journal"
+                  style={{ display: activeTab === 'journal' ? 'block' : 'none' }}
+                  className={activeTab === 'journal' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'journal' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengJournalView onShowToast={showToast} />
+                </div>
+              )}
+              {(mountedTabs['guofeng:profile'] || activeTab === 'profile') && (
+                <div
+                  key="gf-profile"
+                  style={{ display: activeTab === 'profile' ? 'block' : 'none' }}
+                  className={activeTab === 'profile' ? tabSlideClass || undefined : undefined}
+                  onAnimationEnd={activeTab === 'profile' && tabSlideClass ? handleTabAnimEnd : undefined}
+                >
+                  <GuofengProfileView
+                    activeProfile={activeProfile}
+                    profiles={eposState.profiles}
+                    onSelectProfile={handleSelectProfile}
+                    gradeScale={gradeScale}
+                    onChangeGradeScale={handleChangeGradeScale}
+                    onSelectStyle={handleSelectStyle}
+                    notificationsEnabled={notificationsEnabled}
+                    notificationState={notificationState}
+                    onToggleNotifications={handleToggleNotifications}
+                    onRequestNotificationPermission={handleRequestNotificationPermission}
+                    onOpenBackgroundPollSettings={handleOpenBackgroundPollSettings}
+                    onTestNotification={handleTestNotification}
+                    onOpenModal={handleOpenModalType}
+                    unreadNewsCount={unreadNewsCount}
+                    unreadChatsCount={unreadChatsCount}
+                    updateState={updateState}
+                    onCheckUpdates={handleCheckUpdates}
+                    onLogout={handleLogout}
+                    onOpenUrl={handleOpenUrl}
+                    newYearTheme={newYearTheme}
+                    onToggleNewYearTheme={handleToggleNewYearTheme}
+                    onOpenSplashPreview={isBrowserBetaPreview ? handleOpenSplashPreview : null}
+                    reportsEnabled={Boolean(deviceInfo?.reportsEnabled)}
+                  />
+                </div>
+              )}
+            </>
           )}
         </main>
 
