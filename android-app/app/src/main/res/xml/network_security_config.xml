@@ -3,10 +3,18 @@
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">permkrai.ru</domain>
+        <domain includeSubdomains="true">gosuslugi.ru</domain>
+        <domain includeSubdomains="true">max.ru</domain>
+        <trust-anchors>
+            <certificates src="system" />
             <certificates src="@raw/russian_trusted_root_ca" />
             <certificates src="@raw/russian_trusted_sub_ca" />
         </trust-anchors>
-    </base-config>
+    </domain-config>
     <debug-overrides>
         <trust-anchors>
             <certificates src="system" />

@@ -9,6 +9,12 @@ function cleanEposText(raw) {
   return s;
 }
 
+function sanitizeHttpsUrl(raw) {
+  const s = cleanEposText(raw);
+  if (!s) return '';
+  return /^https:\/\//i.test(s) ? s : '';
+}
+
 function normalizeSubjectName(name) {
   return String(name || '')
     .trim()
@@ -467,8 +473,10 @@ export function adaptLiveEposData(envelope) {
   const teacherProfilesArr = Array.isArray(live.teacherProfiles) ? live.teacherProfiles : [];
   teacherProfilesArr.forEach(registerTeacherProfile);
 
+  const activeStudentRaw =
+    studentsRaw.find((st) => Number(st?.id) === Number(selectedStudentId)) || studentsRaw[0] || null;
   const studentGroupIdsSet = new Set();
-  studentsRaw.forEach((st) => {
+  (activeStudentRaw ? [activeStudentRaw] : []).forEach((st) => {
     const groups = Array.isArray(st?.groups) ? st.groups : [];
     groups.forEach((g) => {
       if (!g || typeof g !== 'object') return;
@@ -676,6 +684,7 @@ export function adaptLiveEposData(envelope) {
     };
     rawMarkEntries.push(entry);
 
+    const hasLessonLink = Boolean(m.schedule_lesson_id || m.lesson_id);
     if (m.schedule_lesson_id) {
       marksByLessonId[m.schedule_lesson_id] = marksByLessonId[m.schedule_lesson_id] || [];
       marksByLessonId[m.schedule_lesson_id].push(entry);
@@ -684,7 +693,7 @@ export function adaptLiveEposData(envelope) {
       marksByLessonId[m.lesson_id] = marksByLessonId[m.lesson_id] || [];
       marksByLessonId[m.lesson_id].push(entry);
     }
-    if (m.subject_id && isoDate) {
+    if (!hasLessonLink && m.subject_id && isoDate) {
       const sdKey = `${m.subject_id}_${isoDate}`;
       marksBySubjectDate[sdKey] = marksBySubjectDate[sdKey] || [];
       marksBySubjectDate[sdKey].push(entry);
@@ -762,7 +771,7 @@ export function adaptLiveEposData(envelope) {
   (Array.isArray(live.vkChatCalls) ? live.vkChatCalls : []).forEach((vc) => {
     if (!vc || typeof vc !== 'object') return;
     const sid = Number(vc.lesson_schedule_item_id || vc.schedule_item_id || vc.lesson_id || 0);
-    const link = cleanEposText(
+    const link = sanitizeHttpsUrl(
       vc.vk_call?.vk_join_link || vc.vk_join_link || vc.join_link || vc.url
     );
     if (sid > 0 && link && !vkCallByScheduleId[sid]) {
@@ -880,7 +889,9 @@ export function adaptLiveEposData(envelope) {
 
     const hasHomework = hasLessonHomework({ homework: hwMatch });
 
-    const byLesson = marksByLessonId[it.lesson_id] || marksByLessonId[it.id] || [];
+    const byLessonPrimary = it.lesson_id ? marksByLessonId[it.lesson_id] || [] : [];
+    const byLessonSched = it.id && it.id !== it.lesson_id ? marksByLessonId[it.id] || [] : [];
+    const byLesson = [...byLessonPrimary, ...byLessonSched];
     const bySubjDate = it.subject_id ? marksBySubjectDate[`${it.subject_id}_${iso}`] || [] : [];
     const gradeSeen = new Set();
     const grades = [];
@@ -930,7 +941,7 @@ export function adaptLiveEposData(envelope) {
       (rawLessonType === 'ELECTRONIC' || Boolean(it.is_electronic));
     const lessonFormat = isRemote ? 'remote' : isElectronic ? 'electronic' : 'normal';
     const lessonFormatLabel = isRemote ? 'Дистанционный' : isElectronic ? 'Электронная форма' : '';
-    const vkCallUrl = cleanEposText(
+    const vkCallUrl = sanitizeHttpsUrl(
       vkCallByScheduleId[it.id] ||
       vkCallByScheduleId[it.lesson_id] ||
       it.vk_call_url ||
@@ -1145,7 +1156,10 @@ export function adaptLiveEposData(envelope) {
       const aCount = a.subjects.reduce((s, sub) => s + sub.marks.length, 0);
       const bCount = b.subjects.reduce((s, sub) => s + sub.marks.length, 0);
       if ((aCount > 0) !== (bCount > 0)) return bCount > 0 ? 1 : -1;
-      return a._order - b._order;
+      if (a.endIso && b.endIso && a.endIso !== b.endIso) {
+        return b.endIso.localeCompare(a.endIso);
+      }
+      return (b._order ?? 0) - (a._order ?? 0);
     });
 
     // Reconcile fresh /core/api/marks entries missing from cached /reports/api/progress/json
@@ -1412,6 +1426,7 @@ export function adaptLiveEposData(envelope) {
     profiles: studentsProfiles.length > 0 ? studentsProfiles : activeProfile.name ? [activeProfile] : [],
     lessonsByDate,
     studentHomeworksRaw,
+    parentSignedDates,
     marksByPeriod,
     finalMarks,
     attendanceDays,

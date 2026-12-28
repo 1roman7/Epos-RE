@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { buildMonthGrid, EDU_TYPES, getTodayIso } from '../data/eposConstants';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { buildMonthGrid, DEFAULT_ATTENDANCE_REASONS, EDU_TYPES, getTodayIso } from '../data/eposConstants';
 import {
   calcWeightedAverage,
   formatMarkValue,
@@ -47,6 +47,29 @@ import { ExpandableLessonDetails, ExpandablePanel, useDaySlideDirection, useSync
 import AboutFooter from './AboutFooter';
 
 const EMPTY_LESSONS = [];
+
+const GF_MARKS_SEG_STYLE = { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', minWidth: 0, maxWidth: '100%' };
+const GF_MARKS_SEG_OPTIONS = [
+  { id: 'all', label: 'Все оценки' },
+  { id: 'final', label: 'Итоговые оценки' },
+];
+
+const GF_SCALE_SEG_STYLE = { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', minWidth: 0, maxWidth: '100%' };
+const GF_SCALE_SEG_OPTIONS = [
+  { id: 'five', label: '5-балльная' },
+  { id: 'hundred', label: '100-балльная' },
+  { id: 'original', label: 'Оригинальная' },
+];
+
+function formatFivesWord(n) {
+  const abs = Math.abs(Math.trunc(Number(n) || 0));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'пятёрок';
+  if (mod10 === 1) return 'пятёрка';
+  if (mod10 >= 2 && mod10 <= 4) return 'пятёрки';
+  return 'пятёрок';
+}
 
 const sealTone = (val) => {
   if (val >= 5) return 'jade';
@@ -281,8 +304,24 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
   const handledFocusSeqRef = useRef(0);
   const spotlightScrollRafRef = useRef(0);
 
-  const internalNowMinutes = useNowMinutes(nowMinutesProp == null ? 15000 : 0);
+  const useInternalClock = nowMinutesProp == null;
+  const internalNowMinutes = useNowMinutes(useInternalClock ? 15000 : 0, useInternalClock && isTabActive);
   const nowMinutes = nowMinutesProp ?? internalNowMinutes;
+
+  const prevTodayIsoRef = useRef(todayIso);
+  useEffect(() => {
+    if (prevTodayIsoRef.current !== todayIso) {
+      const prevToday = prevTodayIsoRef.current;
+      prevTodayIsoRef.current = todayIso;
+      setSelectedIso((prev) => (prev === prevToday ? todayIso : prev));
+    }
+  }, [todayIso]);
+
+  useEffect(() => {
+    if (newYearTheme) setOnlyWithHw(false);
+  }, [newYearTheme]);
+
+  const effectiveOnlyWithHw = !newYearTheme && onlyWithHw;
 
   const curWeek = weeks.find((w) => w.id === `w${weekOffset}`) || weeks[1] || weeks[0];
   const dayMeta = curWeek.days.find((d) => d.iso === selectedIso) || curWeek.days[0];
@@ -297,7 +336,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
   }, [dayMeta.iso, rawDaySlideClass]);
   const daySlideClass = daySlideAnim.iso === dayMeta.iso ? daySlideAnim.cls : (rawDaySlideClass || '');
   const rawLessons = lessonsByDate[dayMeta.iso] || EMPTY_LESSONS;
-  const lessons = onlyWithHw ? rawLessons.filter((l) => hasLessonHomework(l)) : rawLessons;
+  const lessons = effectiveOnlyWithHw ? rawLessons.filter((l) => hasLessonHomework(l)) : rawLessons;
   const hwCount = rawLessons.filter((l) => hasLessonHomework(l)).length;
 
   const liveState = useMemo(
@@ -350,9 +389,6 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
     }
     return { variant: 'done', text: hasPairs ? 'Все пары завершены' : 'Все уроки завершены', showBar: false };
   }, [rawLessons.length, hasPairs, dayMeta.isToday, liveState, dayProgress]);
-  const gfNyPct = dayProgress.total > 0
-    ? Math.max(0, Math.min(100, Math.round((dayProgress.progressValue / Math.max(1, dayProgress.total)) * 100)))
-    : 0;
 
   const grouped = useMemo(
     () =>
@@ -377,7 +413,13 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
     if (handledFocusSeqRef.current === focusTarget.seq) return undefined;
     const targetDate = focusTarget.dateIso || todayIso;
     if (dayMeta.iso !== targetDate) return undefined;
-    if (rawLessons.length === 0) return undefined;
+    if (rawLessons.length === 0) {
+      if (!isSyncing) {
+        handledFocusSeqRef.current = focusTarget.seq;
+        onClearFocusTarget && onClearFocusTarget();
+      }
+      return undefined;
+    }
 
     const matched = findLessonMatchForFocusTarget(rawLessons, focusTarget);
     if (!matched) {
@@ -386,6 +428,21 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
         onClearFocusTarget && onClearFocusTarget();
       }
       return undefined;
+    }
+
+    const targetMark = String(focusTarget.mark ?? '').trim();
+    if (targetMark && isSyncing) {
+      const hasExpectedMark =
+        Array.isArray(matched.lesson?.grades) &&
+        matched.lesson.grades.some(
+          (g) =>
+            String(g?.val ?? '') === targetMark ||
+            String(g?.orig ?? '') === targetMark ||
+            String(g?.original ?? '') === targetMark
+        );
+      if (!hasExpectedMark) {
+        return undefined;
+      }
     }
 
     const matchedKey = matched.lesson.id ?? matched.index;
@@ -397,9 +454,24 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         const selector = `[data-lesson-dom-id="${String(matchedKey).replace(/"/g, '\\"')}"]`;
-        const el = document.querySelector(selector);
-        if (el && typeof el.scrollIntoView === 'function') {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const el = document.querySelector(`.gf-scroll ${selector}`) || document.querySelector(selector);
+        if (el) {
+          const scroller = el.closest('.gf-scroll');
+          if (scroller) {
+            const elRect = el.getBoundingClientRect();
+            const scRect = scroller.getBoundingClientRect();
+            const targetTop = Math.max(
+              0,
+              scroller.scrollTop + (elRect.top - scRect.top) - Math.max(16, (scRect.height - elRect.height) / 3)
+            );
+            if (typeof scroller.scrollTo === 'function') {
+              scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+              scroller.scrollTop = targetTop;
+            }
+          } else if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
         }
         handledFocusSeqRef.current = focusTarget.seq;
         onClearFocusTarget && onClearFocusTarget();
@@ -422,9 +494,25 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
     if (spotlightScrollRafRef.current) cancelAnimationFrame(spotlightScrollRafRef.current);
   }, []);
 
+  const handleToggleLesson = useCallback((k) => {
+    setExpandedLessonId((prev) => (prev === k ? null : k));
+  }, []);
+
+  const handleJumpToday = () => {
+    if (weekOffset !== 0) {
+      setSelectedIso(todayIso);
+      setExpandedLessonId(null);
+      onChangeWeekOffset(0);
+    } else {
+      setSelectedIso(todayIso);
+      setExpandedLessonId(null);
+      if (onSelectDay) onSelectDay(todayIso);
+    }
+  };
+
   const openSpotlightLesson = (lessonObj) => {
     if (!lessonObj) return;
-    if (onlyWithHw && !hasLessonHomework(lessonObj)) setOnlyWithHw(false);
+    if (effectiveOnlyWithHw && !hasLessonHomework(lessonObj)) setOnlyWithHw(false);
     const idx = rawLessons.indexOf(lessonObj);
     const targetKey = lessonObj.id ?? (idx >= 0 ? idx : 0);
     setExpandedLessonId(targetKey);
@@ -473,10 +561,13 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
               type="button"
               className="ny-date-trigger"
               onClick={() => {
-                if (weekOffset !== 0) onChangeWeekOffset(0);
-                setSelectedIso(todayIso);
-                setExpandedLessonId(null);
+                if (selectedIso !== todayIso || weekOffset !== 0) {
+                  handleJumpToday();
+                } else if (onRefresh) {
+                  onRefresh();
+                }
               }}
+              aria-label="Текущая дата — вернуться к сегодняшнему дню или обновить"
             >
               <span key={dayMeta.iso} className="ny-date-title">{dayMeta.num} {dayMeta.month}</span>
               <span className="ny-date-chevron" aria-hidden="true">
@@ -500,11 +591,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
               <button
                 type="button"
                 className="ny-today-chip"
-                onClick={() => {
-                  if (weekOffset !== 0) onChangeWeekOffset(0);
-                  setSelectedIso(todayIso);
-                  setExpandedLessonId(null);
-                }}
+                onClick={handleJumpToday}
               >
                 Сегодня
               </button>
@@ -594,17 +681,13 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
             {(selectedIso !== todayIso || weekOffset !== 0) && (
               <button
                 className="gf-chip"
-                onClick={() => {
-                  if (weekOffset !== 0) onChangeWeekOffset(0);
-                  setSelectedIso(todayIso);
-                  setExpandedLessonId(null);
-                }}
+                onClick={handleJumpToday}
               >
                 Сегодня
               </button>
             )}
             <button
-              className={`gf-chip ${onlyWithHw ? 'active' : ''}`}
+              className={`gf-chip ${effectiveOnlyWithHw ? 'active' : ''}`}
               onClick={() => setOnlyWithHw((v) => !v)}
             >
               ДЗ ({hwCount})
@@ -729,7 +812,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
             <div className="gf-serif" style={{ fontSize: 18, fontWeight: 700, color: '#E8C872' }}>
               {isSyncing
                 ? 'Синхронизация расписания...'
-                : onlyWithHw
+                : effectiveOnlyWithHw
                   ? hasPairs
                     ? 'На этот день нет пар с домашним заданием'
                     : 'На этот день нет уроков с домашним заданием'
@@ -740,7 +823,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
             <div style={{ fontSize: 12, color: '#ABD2FA', marginTop: 4 }}>
               {isSyncing
                 ? 'Загружаем расписание с сервера ЭПОС...'
-                : onlyWithHw
+                : effectiveOnlyWithHw
                   ? 'Отключите фильтр «ДЗ» или выберите другой день.'
                   : networkError || 'Выберите другой день на полоске недели.'}
             </div>
@@ -752,7 +835,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
           </GuofengPlaque>
         ) : (
           grouped.map((group) => {
-            const groupSlots = onlyWithHw
+            const groupSlots = effectiveOnlyWithHw
               ? group.items.map((l) => {
                   const fallbackIdx = rawLessons.indexOf(l);
                   return {
@@ -811,7 +894,7 @@ export const GuofengDiaryView = memo(function GuofengDiaryView({
                       isExpanded={expandedLessonId === lessonKey}
                       isHighlighted={highlightedLessonKey === lessonKey}
                       gradeScale={gradeScale}
-                      onToggleExpand={(k) => setExpandedLessonId((prev) => (prev === k ? null : k))}
+                      onToggleExpand={handleToggleLesson}
                       onToggleHomeworkDone={onToggleHomeworkDone}
                       onAddHomeworkComment={onAddHomeworkComment}
                       onAttachHomeworkFile={onAttachHomeworkFile}
@@ -839,6 +922,7 @@ export const GuofengMarksView = memo(function GuofengMarksView({
   finalMarks,
   gradeScale,
   onOpenGradeToast,
+  studentId = '',
 }) {
   const [subTab, setSubTab] = useState('all');
   const [periodIdx, setPeriodIdx] = useState(0);
@@ -846,33 +930,54 @@ export const GuofengMarksView = memo(function GuofengMarksView({
   const [expanded, setExpanded] = useState(null);
   const [whatIf, setWhatIf] = useState({});
 
-  const periodObj = marksByPeriod[periodIdx] || marksByPeriod[0] || { label: 'Период', subjects: [] };
-  const subjects = periodObj.subjects || [];
+  useEffect(() => {
+    setPeriodIdx((prev) => {
+      if (!Array.isArray(marksByPeriod) || marksByPeriod.length === 0) return 0;
+      return prev >= marksByPeriod.length || prev < 0 ? 0 : prev;
+    });
+  }, [marksByPeriod?.length]);
 
-  const enriched = subjects.map((sub, i) => {
-    const key = sub.subject || i;
-    const simList = whatIf[key] || [];
-    const combined = [...simList, ...(sub.marks || [])];
-    const avg = calcWeightedAverage(combined, gradeScale);
-    const fiveAvg = calcWeightedAverage(combined, 'five');
-    const needFive = howManyFivesNeeded(combined, 4.5);
-    return { ...sub, id: key, combined, avg, fiveAvg, needFive, simCount: simList.length };
-  });
+  useEffect(() => {
+    setExpanded(null);
+  }, [studentId]);
 
-  const sorted = [...enriched].sort((a, b) => {
-    if (sortBy === 'asc') return (a.fiveAvg ?? 0) - (b.fiveAvg ?? 0);
-    if (sortBy === 'desc') return (b.fiveAvg ?? 0) - (a.fiveAvg ?? 0);
-    return 0;
-  });
+  const activePeriod = marksByPeriod[periodIdx] || marksByPeriod[0] || { label: 'Период', subjects: [] };
+  const periodKey = `${studentId}:${activePeriod?.id || periodIdx}`;
 
-  const overallMarks = enriched.flatMap((s) => s.combined);
-  const overallAvg = calcWeightedAverage(overallMarks, gradeScale);
+  const enriched = useMemo(() => {
+    const subjects = activePeriod.subjects || [];
+    return subjects.map((sub, i) => {
+      const id = sub.subject || i;
+      const whatIfKey = `${periodKey}:${sub.subject || i}`;
+      const simList = whatIf[whatIfKey] || [];
+      const combined = [...simList, ...(sub.marks || [])];
+      const avg = calcWeightedAverage(combined, gradeScale);
+      const fiveAvg = calcWeightedAverage(combined, 'five');
+      const needFive = combined.length > 0 ? howManyFivesNeeded(combined, 4.5) : 0;
+      return { ...sub, id, whatIfKey, combined, avg, fiveAvg, needFive, simCount: simList.length };
+    });
+  }, [activePeriod, periodKey, whatIf, gradeScale]);
 
-  const addSim = (subId, val) => {
+  const sorted = useMemo(() => {
+    if (sortBy === 'asc') {
+      return [...enriched].sort((a, b) => (a.fiveAvg ?? 99) - (b.fiveAvg ?? 99));
+    }
+    if (sortBy === 'desc') {
+      return [...enriched].sort((a, b) => (b.fiveAvg ?? 0) - (a.fiveAvg ?? 0));
+    }
+    return enriched;
+  }, [enriched, sortBy]);
+
+  const { overallMarks, overallAvg } = useMemo(() => {
+    const marks = enriched.flatMap((s) => s.combined);
+    return { overallMarks: marks, overallAvg: calcWeightedAverage(marks, gradeScale) };
+  }, [enriched, gradeScale]);
+
+  const addSim = (simKey, val) => {
     const mapH = { 5: 95, 4: 80, 3: 65, 2: 40 };
     setWhatIf((prev) => ({
       ...prev,
-      [subId]: [{ val, hundred: mapH[val], orig: String(val), weight: 1, date: 'Прогноз', form: 'Пробная', isWhatIf: true }, ...(prev[subId] || [])],
+      [simKey]: [{ val, hundred: mapH[val], orig: String(val), weight: 1, date: 'Прогноз', form: 'Пробная', isWhatIf: true }, ...(prev[simKey] || [])],
     }));
   };
 
@@ -883,11 +988,8 @@ export const GuofengMarksView = memo(function GuofengMarksView({
           variant="guofeng"
           value={subTab}
           onChange={setSubTab}
-          style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', minWidth: 0, maxWidth: '100%' }}
-          options={[
-            { id: 'all', label: 'Все оценки' },
-            { id: 'final', label: 'Итоговые оценки' },
-          ]}
+          style={GF_MARKS_SEG_STYLE}
+          options={GF_MARKS_SEG_OPTIONS}
         />
       </div>
 
@@ -1008,11 +1110,15 @@ export const GuofengMarksView = memo(function GuofengMarksView({
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0, fontSize: 12, fontWeight: 600 }}>
                               <span style={{ minWidth: 0 }}>
-                                {sub.needFive === 0 ? 'Цель 4.50 достигнута — идёт на «5»!' : `До 4.50 нужно ещё ${sub.needFive} пятёрки`}
+                                {sub.combined.length === 0
+                                  ? 'Добавьте пробную оценку ниже'
+                                  : sub.needFive === 0
+                                    ? 'Цель 4.50 достигнута — идёт на «5»!'
+                                    : `До 4.50 нужно ещё ${sub.needFive} ${formatFivesWord(sub.needFive)}`}
                               </span>
                               {sub.simCount > 0 && (
                                 <button
-                                  onClick={() => setWhatIf((p) => { const n = { ...p }; delete n[sub.id]; return n; })}
+                                  onClick={() => setWhatIf((p) => { const n = { ...p }; delete n[sub.whatIfKey]; return n; })}
                                   style={{ color: '#1B2CC1', fontWeight: 700, flexShrink: 0 }}
                                 >
                                   Сбросить
@@ -1023,7 +1129,7 @@ export const GuofengMarksView = memo(function GuofengMarksView({
                               <span style={{ fontSize: 11.5, color: '#5A3E1B' }}>Добавить пробную оценку:</span>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                                 {[5, 4, 3, 2].map((v) => (
-                                  <GuofengSealBadge key={v} text={`+${v}`} tone={sealTone(v)} onClick={() => addSim(sub.id, v)} />
+                                  <GuofengSealBadge key={v} text={`+${v}`} tone={sealTone(v)} onClick={() => addSim(sub.whatIfKey, v)} />
                                 ))}
                               </div>
                             </div>
@@ -1074,14 +1180,41 @@ export const GuofengCalendarView = memo(function GuofengCalendarView({
   onSaveAbsence,
   onDeleteAbsence,
 }) {
-  const now = new Date();
   const todayIso = getTodayIso();
   const [selectedDate, setSelectedDate] = useState(todayIso);
   const [creating, setCreating] = useState(false);
-  const [reasonId, setReasonId] = useState(attendanceReasons[0]?.id || 1);
+  const safeReasons = useMemo(
+    () =>
+      Array.isArray(attendanceReasons) && attendanceReasons.length > 0
+        ? attendanceReasons
+        : DEFAULT_ATTENDANCE_REASONS,
+    [attendanceReasons]
+  );
+  const [reasonId, setReasonId] = useState(safeReasons[0]?.id || 1);
   const [absComment, setAbsComment] = useState('');
 
-  const { title, cells } = buildMonthGrid(now.getFullYear(), now.getMonth());
+  useEffect(() => {
+    if (safeReasons.length === 0) return;
+    setReasonId((prev) =>
+      safeReasons.some((r) => Number(r.id) === Number(prev)) ? prev : safeReasons[0].id
+    );
+  }, [safeReasons]);
+
+  const prevTodayIsoRef = useRef(todayIso);
+  useEffect(() => {
+    if (prevTodayIsoRef.current !== todayIso) {
+      const prevToday = prevTodayIsoRef.current;
+      prevTodayIsoRef.current = todayIso;
+      setSelectedDate((prev) => (prev === prevToday ? todayIso : prev));
+    }
+  }, [todayIso]);
+
+  const [todayYear, todayMonthIdx] = useMemo(() => {
+    const [y, m] = todayIso.split('-').map(Number);
+    return [y || new Date().getFullYear(), (m || 1) - 1];
+  }, [todayIso]);
+
+  const { title, cells } = useMemo(() => buildMonthGrid(todayYear, todayMonthIdx), [todayYear, todayMonthIdx]);
   const dayInfo = attendanceDays[selectedDate];
 
   return (
@@ -1185,7 +1318,7 @@ export const GuofengCalendarView = memo(function GuofengCalendarView({
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid rgba(184,135,58,0.4)', paddingTop: 8, minWidth: 0 }}>
                 <select value={reasonId} onChange={(e) => setReasonId(Number(e.target.value))} style={{ padding: 9, borderRadius: 5, width: '100%', minWidth: 0, maxWidth: '100%' }}>
-                  {attendanceReasons.map((r) => (
+                  {safeReasons.map((r) => (
                     <option key={r.id} value={r.id}>{r.name}</option>
                   ))}
                 </select>
@@ -1267,8 +1400,8 @@ export const GuofengProfileView = memo(function GuofengProfileView({
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v31';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 31;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v32';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 32;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);
@@ -1411,12 +1544,8 @@ export const GuofengProfileView = memo(function GuofengProfileView({
             variant="guofeng"
             value={gradeScale}
             onChange={onChangeGradeScale}
-            style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', minWidth: 0, maxWidth: '100%' }}
-            options={[
-              { id: 'five', label: '5-балльная' },
-              { id: 'hundred', label: '100-балльная' },
-              { id: 'original', label: 'Оригинальная' },
-            ]}
+            style={GF_SCALE_SEG_STYLE}
+            options={GF_SCALE_SEG_OPTIONS}
           />
           {onToggleNewYearTheme && (
             <div style={{ marginTop: 4, paddingTop: 8, paddingBottom: 6, borderTop: '1px solid rgba(232,200,114,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
@@ -1634,18 +1763,29 @@ export const GuofengProfileView = memo(function GuofengProfileView({
 });
 
 /* ---------------- 6. ЖУРНАЛ УЧИТЕЛЯ ---------------- */
-export function GuofengJournalView({ onShowToast }) {
+export const GuofengJournalView = memo(function GuofengJournalView({ onShowToast, onOpenUrl = null }) {
+  const handleOpenJournal = () => {
+    const url = 'https://edu-epos.permkrai.ru/';
+    if (typeof onOpenUrl === 'function') {
+      onOpenUrl(url);
+    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (typeof onShowToast === 'function') {
+      onShowToast('Откройте веб-кабинет учителя');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 13, minWidth: 0 }}>
       <GuofengHeroComposite sideLabel="ЖУРНАЛ" watermark="師" stampCube="師">
         <div style={{ minWidth: 0 }}>
           <div className="gf-serif" style={{ fontSize: 19, fontWeight: 700, color: '#FFF' }}>Журнал учителя ЭПОС</div>
           <div style={{ fontSize: 12, color: '#ABD2FA', marginTop: 3 }}>Открывайте и заполняйте ведомость через защищённый веб-кабинет</div>
-          <button className="gf-ivory-btn" style={{ marginTop: 10 }} onClick={() => onShowToast('Откройте веб-кабинет учителя')}>
+          <button className="gf-ivory-btn" style={{ marginTop: 10 }} onClick={handleOpenJournal}>
             Открыть журнал
           </button>
         </div>
       </GuofengHeroComposite>
     </div>
   );
-}
+});

@@ -45,6 +45,7 @@ class SplashOverlayView(
     context: Context,
     val config: RemoteSplashConfig,
     private val otaManager: OtaUpdateManager,
+    private val skipNativeRendering: Boolean = config.mode == "web",
 ) : FrameLayout(context) {
 
     data class WifiConfig(
@@ -297,8 +298,13 @@ class SplashOverlayView(
         isClickable = true
         isFocusable = true
 
-        loadBitmaps()
-        initSnowflakes()
+        if (!skipNativeRendering) {
+            loadBitmaps()
+            initSnowflakes()
+            if (config.snow.enabled && snowflakes.isNotEmpty()) {
+                snowSpriteBitmap = createSnowSprite()
+            }
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             val bars = insets.getInsets(
@@ -316,16 +322,46 @@ class SplashOverlayView(
         }
     }
 
-    private fun decodeAssetBitmap(relPath: String): Bitmap? {
+    private fun decodeAssetBitmap(
+        relPath: String,
+        preferRgb565: Boolean = false,
+        maxWidthPx: Int = 0,
+        maxHeightPx: Int = 0,
+    ): Bitmap? {
         if (relPath.isBlank()) return null
         val bytes = otaManager.openSplashAssetBytes(relPath) ?: return null
         return runCatching {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val opts = BitmapFactory.Options()
+            if (preferRgb565) {
+                opts.inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            if (maxWidthPx > 0 && maxHeightPx > 0) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val srcW = bounds.outWidth
+                val srcH = bounds.outHeight
+                if (srcW > 0 && srcH > 0) {
+                    var sample = 1
+                    while (srcW / (sample * 2) >= maxWidthPx && srcH / (sample * 2) >= maxHeightPx) {
+                        sample *= 2
+                    }
+                    opts.inSampleSize = sample
+                }
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         }.getOrNull()
     }
 
     private fun loadBitmaps() {
-        bgBitmap = decodeAssetBitmap(config.bgImage)
+        val dm = resources.displayMetrics
+        val targetW = dm.widthPixels.coerceAtLeast(1)
+        val targetH = dm.heightPixels.coerceAtLeast(1)
+        bgBitmap = decodeAssetBitmap(
+            relPath = config.bgImage,
+            preferRgb565 = true,
+            maxWidthPx = targetW,
+            maxHeightPx = targetH,
+        )
         logoBitmap = decodeAssetBitmap(config.logoImage)
         titleBitmap = decodeAssetBitmap(config.titleImage)
         if (config.wifi.enabled) {
@@ -371,7 +407,25 @@ class SplashOverlayView(
         super.onAttachedToWindow()
         attachedAtUptimeMs = SystemClock.uptimeMillis()
         ViewCompat.requestApplyInsets(this)
-        startAnimations()
+        if (!skipNativeRendering) {
+            startAnimations()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (skipNativeRendering || animationsStopped) return
+        val anim = frameAnimator ?: return
+        if (visibility == View.VISIBLE) {
+            if (anim.isPaused) {
+                lastFrameNs = SystemClock.elapsedRealtimeNanos()
+                anim.resume()
+            }
+        } else {
+            if (anim.isRunning && !anim.isPaused) {
+                anim.pause()
+            }
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -395,9 +449,7 @@ class SplashOverlayView(
         snowSpriteBitmap = null
     }
 
-    private fun ensureSnowSprite(): Bitmap {
-        val existing = snowSpriteBitmap
-        if (existing != null && !existing.isRecycled) return existing
+    private fun createSnowSprite(): Bitmap {
         val sz = 32
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -418,7 +470,6 @@ class SplashOverlayView(
             )
         }
         c.drawCircle(half, half, half, p)
-        snowSpriteBitmap = bmp
         return bmp
     }
 
@@ -429,6 +480,7 @@ class SplashOverlayView(
     }
 
     private fun computeLayoutRects(w: Float, h: Float) {
+        if (skipNativeRendering) return
         // Full-bleed background bitmap preserving winter landscape at bottom edge
         bgBitmap?.takeUnless { it.isRecycled }?.let { bg ->
             val bw = bg.width.toFloat()
@@ -497,7 +549,7 @@ class SplashOverlayView(
     }
 
     private fun startAnimations() {
-        if (frameAnimator != null || animationsStopped) return
+        if (skipNativeRendering || frameAnimator != null || animationsStopped) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
             // Accessibility reduced motion: show complete logo with all 3 Wi-Fi arcs visible
             wifiCyclePhase = 0.62f
@@ -564,6 +616,7 @@ class SplashOverlayView(
         if (w <= 0f || h <= 0f) return
 
         canvas.drawColor(config.bgColor)
+        if (skipNativeRendering) return
 
         // 1. Background landscape (anchored to bottom so snowy hills/river never clip)
         bgBitmap?.takeUnless { it.isRecycled }?.let { bg ->
@@ -571,8 +624,8 @@ class SplashOverlayView(
         }
 
         // 2. Soft falling parallax snow behind the emblem (so bear stays crystal sharp)
-        if (config.snow.enabled && snowflakes.isNotEmpty()) {
-            val sprite = ensureSnowSprite()
+        val sprite = snowSpriteBitmap?.takeUnless { it.isRecycled }
+        if (config.snow.enabled && snowflakes.isNotEmpty() && sprite != null) {
             for (f in snowflakes) {
                 if (f.isSoft) continue
                 val sx = f.x * w + sin(animElapsedSec * f.driftFreq + f.phase) * f.driftAmpPx
@@ -626,8 +679,7 @@ class SplashOverlayView(
         }
 
         // 7. Foreground larger soft snow flakes drifting gently across the whole scene
-        if (config.snow.enabled && snowflakes.isNotEmpty()) {
-            val sprite = ensureSnowSprite()
+        if (config.snow.enabled && snowflakes.isNotEmpty() && sprite != null) {
             for (f in snowflakes) {
                 if (!f.isSoft) continue
                 val sx = f.x * w + sin(animElapsedSec * f.driftFreq + f.phase) * f.driftAmpPx

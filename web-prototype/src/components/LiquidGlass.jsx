@@ -12,6 +12,7 @@ function useLiquidLensPhysics({ count, activeIndex, padPx, onCommit }) {
   activeIdxRef.current = safeActive;
 
   const animRef = useRef({ rafId: 0, pos: safeActive, vel: 0, target: safeActive, lastTs: 0 });
+  const commitRafRef = useRef(0);
   const dragRef = useRef({
     active: false,
     pointerId: null,
@@ -107,7 +108,13 @@ function useLiquidLensPhysics({ count, activeIndex, padPx, onCommit }) {
     }
   }, [safeActive, count, applyPillTransform, startSpringTo]);
 
-  useEffect(() => stopSpring, [stopSpring]);
+  useEffect(() => () => {
+    stopSpring();
+    if (commitRafRef.current) {
+      cancelAnimationFrame(commitRafRef.current);
+      commitRafRef.current = 0;
+    }
+  }, [stopSpring]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -148,7 +155,11 @@ function useLiquidLensPhysics({ count, activeIndex, padPx, onCommit }) {
     setIsDragging(false);
     startSpringTo(targetIdx);
     if (!cancelled && targetIdx !== activeIdxRef.current) {
-      requestAnimationFrame(() => onCommit(targetIdx));
+      if (commitRafRef.current) cancelAnimationFrame(commitRafRef.current);
+      commitRafRef.current = requestAnimationFrame(() => {
+        commitRafRef.current = 0;
+        onCommit(targetIdx);
+      });
     }
   };
 
@@ -338,7 +349,7 @@ export const LiquidGlassNavDock = React.memo(function LiquidGlassNavDock({ items
 });
 
 /* ---------------- DRAGGABLE LIQUID GLASS SEGMENTED SLIDER ---------------- */
-export function LiquidGlassSegmented({ options, value, onChange, variant = 'pixel', style = {} }) {
+export const LiquidGlassSegmented = React.memo(function LiquidGlassSegmented({ options, value, onChange, variant = 'pixel', style = {} }) {
   const activeIndex = Math.max(0, options.findIndex((o) => o.id === value));
   const { trackRef, pillRef, isDragging, shouldHandleClick, trackHandlers } = useLiquidLensPhysics({
     count: options.length,
@@ -386,4 +397,4 @@ export function LiquidGlassSegmented({ options, value, onChange, variant = 'pixe
       })}
     </div>
   );
-}
+});

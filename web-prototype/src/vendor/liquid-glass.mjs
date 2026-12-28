@@ -709,13 +709,29 @@ var Lens = class {
       this.size(this.w, this.h);
     }
     if (this.gap.k !== k) {
+      const kStr = k.toFixed(3);
       this.gap.k = k;
-      this.gap.open.setAttribute("values", `0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${k.toFixed(3)} 0`);
+      if (this.gap.kStr !== kStr) {
+        this.gap.kStr = kStr;
+        this.gap.open.setAttribute("values", `0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${kStr} 0`);
+      }
     }
     const kx = rect.w / w, ky = rect.h / h;
-    for (const [m, p, el] of this.gap.list) {
-      const [x, W] = spanOf(p.x, w, m.c, m.m), [y, H] = spanOf(p.y, h, m.c, m.m), a = { x: this.pad + rect.x + x * kx, y: this.pad + rect.y + y * ky, width: W * kx, height: H * ky };
-      for (const k2 in a) el.setAttribute(k2, a[k2].toFixed(3));
+    if (!this.gap.cache) {
+      this.gap.cache = this.gap.list.map(() => ({ x: "", y: "", width: "", height: "" }));
+    }
+    for (let idx = 0; idx < this.gap.list.length; idx++) {
+      const [m, p, el] = this.gap.list[idx];
+      const prev = this.gap.cache[idx];
+      const [x, W] = spanOf(p.x, w, m.c, m.m), [y, H] = spanOf(p.y, h, m.c, m.m);
+      const nx = (this.pad + rect.x + x * kx).toFixed(3);
+      const ny = (this.pad + rect.y + y * ky).toFixed(3);
+      const nw = (W * kx).toFixed(3);
+      const nh = (H * ky).toFixed(3);
+      if (prev.x !== nx) { prev.x = nx; el.setAttribute("x", nx); }
+      if (prev.y !== ny) { prev.y = ny; el.setAttribute("y", ny); }
+      if (prev.width !== nw) { prev.width = nw; el.setAttribute("width", nw); }
+      if (prev.height !== nh) { prev.height = nh; el.setAttribute("height", nh); }
     }
   }
   /** Fits the maps it already has to another size. */
@@ -3223,15 +3239,33 @@ var Edge = class {
     this.Y = [];
     this.N = [];
     this.M = [];
+    this._P = new Float64Array(0);
+    this._D = new Float64Array(0);
+    this._bg = "";
+    this._more = "";
+    this._edgeD = "";
+    this._thinD = "";
+    this._hueD = ["", "", "", ""];
   }
   /** Takes its look from the pane: the same colour, the same light. */
   fit({ o, b, tint }) {
     const S = o.scale || 1, { h, r } = b, key = [b.w, h, r, S, o.rim, o.shine, o.glow, o.shade, o.back, o.side].join();
-    this.wash.style.background = tint.style.background;
-    this.wash.style.setProperty("--lg-more", tint.style.getPropertyValue("--lg-more"));
+    const nextBg = tint.style.background;
+    if (this._bg !== nextBg) {
+      this._bg = nextBg;
+      this.wash.style.background = nextBg;
+    }
+    const nextMore = tint.style.getPropertyValue("--lg-more");
+    if (this._more !== nextMore) {
+      this._more = nextMore;
+      this.wash.style.setProperty("--lg-more", nextMore);
+    }
     if (this.key === key) return;
     this.key = key;
     this.S = S;
+    this._edgeD = "";
+    this._thinD = "";
+    this._hueD = ["", "", "", ""];
     this.soft.replaceChildren();
     this.lines.replaceChildren();
     const g = node("linearGradient", { id: this.id, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: 0, y2: h }, node("defs", {}, this.lines));
@@ -3305,7 +3339,11 @@ var Edge = class {
       return out;
     };
     let edge = "", thin = "";
-    const P = new Float64Array(n2 * 2), D = new Float64Array(n2);
+    if (this._D.length < n2) {
+      this._P = new Float64Array(n2 * 2);
+      this._D = new Float64Array(n2);
+    }
+    const P = this._P, D = this._D;
     for (let i = 0; i < n2; i++) {
       const p = seen(i, 0, 0);
       P[i * 2] = p.x;
@@ -3318,10 +3356,19 @@ var Edge = class {
       }
     }
     edge += "z";
-    skin.style.clipPath = `path("${edge}")`;
-    for (const e of this.strokes) e.setAttribute("d", edge);
-    this.hair.setAttribute("d", edge);
-    (_a = this.thin) == null ? void 0 : _a.setAttribute("d", thin + "z");
+    if (edge !== this._edgeD) {
+      this._edgeD = edge;
+      skin.style.clipPath = `path("${edge}")`;
+      for (const e of this.strokes) e.setAttribute("d", edge);
+      this.hair.setAttribute("d", edge);
+    }
+    if (this.thin) {
+      const thinClosed = thin + "z";
+      if (thinClosed !== this._thinD) {
+        this._thinD = thinClosed;
+        this.thin.setAttribute("d", thinClosed);
+      }
+    }
     const paths = ["", "", "", ""], a = hue * z;
     if (a > 0.05) for (const [way, o] of [[1, 0], [-1, 2]]) {
       let there = [], back = [], kind2 = -1;
@@ -3348,7 +3395,13 @@ var Edge = class {
       }
       end();
     }
-    this.hues.forEach((e, i) => e.setAttribute("d", paths[i]));
+    for (let i = 0; i < this.hues.length; i++) {
+      const pd = paths[i];
+      if (pd !== this._hueD[i]) {
+        this._hueD[i] = pd;
+        this.hues[i].setAttribute("d", pd);
+      }
+    }
   }
 };
 
@@ -3877,7 +3930,7 @@ var Drop = class {
     this.use(this.lensFor(w.to, h.to, this.radius ?? 1e3, w.x));
     const s = this.now, sx = ww / s.W, sy = hh / s.H;
     const put = (e, W, H) => {
-      e.style.transform = `translate(${(cx - W / 2).toFixed(2)}px,${(cy - H / 2).toFixed(2)}px) scale(${(ww / W).toFixed(4)},${(hh / H).toFixed(4)})`;
+      e.style.transform = `translate3d(${(cx - W / 2).toFixed(2)}px,${(cy - H / 2).toFixed(2)}px,0) scale(${(ww / W).toFixed(4)},${(hh / H).toFixed(4)})`;
     };
     put(this.el, s.W, s.H);
     put(this.top, s.W, s.H);
@@ -4996,6 +5049,7 @@ var Tabs = class {
       }
     });
     this.seen = new MutationObserver((list) => {
+      if (this.dead) return;
       if (list.every((m) => isOurs(m.target) || m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every((n2) => n2.localName === "lg-layer"))) return;
       // Only treat structural changes (buttons added/removed or label text changed) as stale="all".
       // Swapping SVG paths inside an existing button icon must NOT trigger a full refresh() snap!
@@ -5014,7 +5068,11 @@ var Tabs = class {
         }
         return false;
       });
-      if (structural) this.stale = "all";
+      if (structural) {
+        this.stale = "all";
+      } else if (el.hasAttribute("data-lg-controlled")) {
+        return;
+      }
       cancelAnimationFrame(this.soon);
       this.soon = requestAnimationFrame(() => this.sync());
     });
@@ -5053,6 +5111,7 @@ var Tabs = class {
   /** The page changed the selection by itself. */
   sync() {
     var _a;
+    if (this.dead) return;
     if (this.stale === "all") {
       this.refresh();
     }
@@ -5166,6 +5225,8 @@ var Tabs = class {
     this.seen.disconnect();
     this.size.disconnect();
     this.offTheme();
+    cancelAnimationFrame(this.soon);
+    cancelAnimationFrame(this.soon2);
     clearTimeout(this.later);
     clearTimeout(this.early);
     clearTimeout(this.lost);

@@ -42,6 +42,11 @@ object MarkNotificationHelper {
     private const val PREF_NOTIF_ENABLED = "markNotificationsEnabled"
     private const val PREF_KNOWN_MARKS = "knownMarkKeys"
     private const val PREF_KNOWN_MARKS_V2 = "knownMarkKeysV2"
+    private const val KNOWN_MARKS_SP_NAME = "epos_known_marks_store"
+    private const val KEY_KNOWN_MARKS_PREFIX = "known_v2_student_"
+    private const val KEY_LEGACY_MIGRATED = "legacy_prefs_migrated_v1"
+
+    private val knownMarksLock = Any()
 
     @Volatile
     var isAppInForeground: Boolean = false
@@ -306,6 +311,10 @@ object MarkNotificationHelper {
             cancelPollAlarm(appCtx)
             return
         }
+        if (isAppInForeground) {
+            cancelPollAlarm(appCtx)
+            return
+        }
         val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = buildPollPendingIntent(appCtx)
         val safeDelay = delayMs.coerceAtLeast(15_000L)
@@ -323,10 +332,44 @@ object MarkNotificationHelper {
         }
     }
 
+    fun pauseForegroundAlarm(context: Context) {
+        cancelPollAlarm(context.applicationContext)
+    }
+
     private fun cancelPollAlarm(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = buildPollPendingIntent(context)
         runCatching { am.cancel(pi) }
+    }
+
+    fun clearKnownMarks(context: Context) {
+        synchronized(knownMarksLock) {
+            val appCtx = context.applicationContext
+            runCatching {
+                appCtx.getSharedPreferences(KNOWN_MARKS_SP_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+            }
+            runCatching {
+                appCtx.deleteSharedPreferences(KNOWN_MARKS_SP_NAME)
+            }
+        }
+    }
+
+    private fun resolveKnownMarksStudentKey(context: Context, liveJson: JSONObject): String {
+        val fromLive = liveJson.optLong("selectedStudentId", 0L)
+            .takeIf { it > 0L }
+            ?: liveJson.optJSONArray("students")?.optJSONObject(0)?.optLong("id", 0L)?.takeIf { it > 0L }
+            ?: 0L
+        val sid = if (fromLive > 0L) {
+            fromLive
+        } else {
+            RustCore.getStringPref(context, "selectedStudentId", "").toLongOrNull()?.takeIf { it > 0L }
+                ?: RustCore.getStringPref(context, "eposProfileId", "").toLongOrNull()?.takeIf { it > 0L }
+                ?: 0L
+        }
+        return if (sid > 0L) "$KEY_KNOWN_MARKS_PREFIX$sid" else "${KEY_KNOWN_MARKS_PREFIX}default"
     }
 
     fun scheduleBackgroundCheck(context: Context) {
@@ -729,107 +772,139 @@ object MarkNotificationHelper {
 
         if (collected.isEmpty()) return
 
-        // 5) Baseline / safe migration from knownMarkKeys -> knownMarkKeysV2
-        val knownV2Raw = RustCore.getStringPref(context, PREF_KNOWN_MARKS_V2, "")
-        val knownV2Set = parseStringSetJson(knownV2Raw)
+        // 5) Baseline / one-time migration into dedicated student-keyed SharedPreferences store
         val allCurrentKeys = (collected.map { it.key } + coveredPmKeys).distinct()
+        val appCtx = context.applicationContext
+        val studentKey = resolveKnownMarksStudentKey(appCtx, liveJson)
 
-        if (knownV2Set.isEmpty()) {
-            val legacyRaw = RustCore.getStringPref(context, PREF_KNOWN_MARKS, "")
-            val legacyArr = runCatching { JSONArray(legacyRaw) }.getOrNull()
-            if (legacyArr == null || legacyArr.length() == 0) {
+        val toNotify: List<MarkDigest> = synchronized(knownMarksLock) {
+            val sp = appCtx.getSharedPreferences(KNOWN_MARKS_SP_NAME, Context.MODE_PRIVATE)
+            var knownV2Set = parseStringSetJson(sp.getString(studentKey, "").orEmpty())
+            val legacyMigrated = sp.getBoolean(KEY_LEGACY_MIGRATED, false)
+
+            if (!legacyMigrated) {
+                val legacyV2Raw = RustCore.getStringPref(appCtx, PREF_KNOWN_MARKS_V2, "")
+                val legacyRaw = RustCore.getStringPref(appCtx, PREF_KNOWN_MARKS, "")
+                if (knownV2Set.isEmpty()) {
+                    if (legacyV2Raw.isNotBlank()) {
+                        knownV2Set = parseStringSetJson(legacyV2Raw)
+                        sp.edit()
+                            .putString(studentKey, JSONArray(knownV2Set.toList()).toString())
+                            .putBoolean(KEY_LEGACY_MIGRATED, true)
+                            .apply()
+                        RustCore.removePrefs(appCtx, PREF_KNOWN_MARKS, PREF_KNOWN_MARKS_V2)
+                    } else {
+                        val legacyArr = runCatching { JSONArray(legacyRaw) }.getOrNull()
+                        if (legacyArr != null && legacyArr.length() > 0) {
+                            val migratedSet = LinkedHashSet<String>()
+                            val legacyPeriodCounts = mutableMapOf<String, MutableMap<Triple<String, String, String>, Int>>()
+                            val legacyFallbackCounts = mutableMapOf<Triple<String, String, String>, Int>()
+
+                            for (i in 0 until legacyArr.length()) {
+                                val lk = legacyArr.optString(i, "").trim()
+                                if (lk.isBlank()) continue
+                                val parts = lk.split('|')
+                                when (parts.firstOrNull()) {
+                                    "M" -> {
+                                        if (parts.size == 2 && parts[1].toLongOrNull() != null) {
+                                            migratedSet.add("MID|${parts[1]}")
+                                        } else if (parts.size >= 4) {
+                                            val subjNorm = normalizeTextKey(parts[1])
+                                            val dateIso = normalizeDateIso(parts[2])
+                                            val markVal = parts[3].trim()
+                                            if (subjNorm.isNotBlank() && markVal.isNotBlank()) {
+                                                val t = Triple(subjNorm, dateIso, markVal)
+                                                legacyFallbackCounts[t] = (legacyFallbackCounts[t] ?: 0) + 1
+                                            }
+                                        }
+                                    }
+                                    "P" -> {
+                                        if (parts.size >= 5) {
+                                            val subjNorm = normalizeTextKey(parts[1])
+                                            val pName = parts[2].trim()
+                                            val dateIso = normalizeDateIso(parts[3])
+                                            val markVal = parts[4].trim()
+                                            if (subjNorm.isNotBlank() && markVal.isNotBlank()) {
+                                                val t = Triple(subjNorm, dateIso, markVal)
+                                                val pMap = legacyPeriodCounts.getOrPut(pName) { mutableMapOf() }
+                                                pMap[t] = (pMap[t] ?: 0) + 1
+                                            }
+                                        }
+                                    }
+                                    "MID", "PM", "MIDF" -> {
+                                        migratedSet.add(lk)
+                                    }
+                                }
+                            }
+
+                            val legacyBudget = mutableMapOf<Triple<String, String, String>, Int>()
+                            for (pMap in legacyPeriodCounts.values) {
+                                for ((t, cnt) in pMap) {
+                                    val cur = legacyBudget[t] ?: 0
+                                    if (cnt > cur) legacyBudget[t] = cnt
+                                }
+                            }
+                            for ((t, cnt) in legacyFallbackCounts) {
+                                val cur = legacyBudget[t] ?: 0
+                                if (cnt > cur) legacyBudget[t] = cnt
+                            }
+
+                            val newItems = mutableListOf<MarkDigest>()
+                            for (item in collected) {
+                                if (item.key in migratedSet) continue
+                                val t = Triple(item.subjNorm, item.dateIso, item.value)
+                                val avail = legacyBudget[t] ?: 0
+                                if (avail > 0) {
+                                    legacyBudget[t] = avail - 1
+                                    migratedSet.add(item.key)
+                                } else {
+                                    newItems.add(item)
+                                }
+                            }
+
+                            migratedSet.addAll(allCurrentKeys)
+                            sp.edit()
+                                .putString(studentKey, JSONArray(migratedSet.toList()).toString())
+                                .putBoolean(KEY_LEGACY_MIGRATED, true)
+                                .apply()
+                            RustCore.removePrefs(appCtx, PREF_KNOWN_MARKS, PREF_KNOWN_MARKS_V2)
+                            return@synchronized newItems
+                        } else {
+                            sp.edit().putBoolean(KEY_LEGACY_MIGRATED, true).apply()
+                            if (legacyRaw.isNotBlank() || legacyV2Raw.isNotBlank()) {
+                                RustCore.removePrefs(appCtx, PREF_KNOWN_MARKS, PREF_KNOWN_MARKS_V2)
+                            }
+                        }
+                    }
+                } else {
+                    sp.edit().putBoolean(KEY_LEGACY_MIGRATED, true).apply()
+                    if (legacyRaw.isNotBlank() || legacyV2Raw.isNotBlank()) {
+                        RustCore.removePrefs(appCtx, PREF_KNOWN_MARKS, PREF_KNOWN_MARKS_V2)
+                    }
+                }
+            }
+
+            if (knownV2Set.isEmpty()) {
                 if (!allowBaseline) {
                     // Do not establish baseline from a partial delta fetch
-                    return
+                    return@synchronized emptyList<MarkDigest>()
                 }
-                // Both empty -> silent baseline without notifications
-                RustCore.setStringPref(context, PREF_KNOWN_MARKS_V2, JSONArray(allCurrentKeys).toString())
-                return
+                // Silent baseline for new user or newly selected student profile
+                sp.edit().putString(studentKey, JSONArray(allCurrentKeys).toString()).apply()
+                return@synchronized emptyList<MarkDigest>()
             }
 
-            val migratedSet = LinkedHashSet<String>()
-            val legacyPeriodCounts = mutableMapOf<String, MutableMap<Triple<String, String, String>, Int>>()
-            val legacyFallbackCounts = mutableMapOf<Triple<String, String, String>, Int>()
-
-            for (i in 0 until legacyArr.length()) {
-                val lk = legacyArr.optString(i, "").trim()
-                if (lk.isBlank()) continue
-                val parts = lk.split('|')
-                when (parts.firstOrNull()) {
-                    "M" -> {
-                        if (parts.size == 2 && parts[1].toLongOrNull() != null) {
-                            migratedSet.add("MID|${parts[1]}")
-                        } else if (parts.size >= 4) {
-                            val subjNorm = normalizeTextKey(parts[1])
-                            val dateIso = normalizeDateIso(parts[2])
-                            val markVal = parts[3].trim()
-                            if (subjNorm.isNotBlank() && markVal.isNotBlank()) {
-                                val t = Triple(subjNorm, dateIso, markVal)
-                                legacyFallbackCounts[t] = (legacyFallbackCounts[t] ?: 0) + 1
-                            }
-                        }
-                    }
-                    "P" -> {
-                        if (parts.size >= 5) {
-                            val subjNorm = normalizeTextKey(parts[1])
-                            val pName = parts[2].trim()
-                            val dateIso = normalizeDateIso(parts[3])
-                            val markVal = parts[4].trim()
-                            if (subjNorm.isNotBlank() && markVal.isNotBlank()) {
-                                val t = Triple(subjNorm, dateIso, markVal)
-                                val pMap = legacyPeriodCounts.getOrPut(pName) { mutableMapOf() }
-                                pMap[t] = (pMap[t] ?: 0) + 1
-                            }
-                        }
-                    }
-                    "MID", "PM", "MIDF" -> {
-                        migratedSet.add(lk)
-                    }
-                }
+            val newItems = collected.filter { it.key !in knownV2Set }
+            val needsPersist = newItems.isNotEmpty() || allCurrentKeys.any { it !in knownV2Set }
+            if (needsPersist) {
+                knownV2Set.addAll(allCurrentKeys)
+                sp.edit().putString(studentKey, JSONArray(knownV2Set.toList()).toString()).apply()
             }
-
-            val legacyBudget = mutableMapOf<Triple<String, String, String>, Int>()
-            for (pMap in legacyPeriodCounts.values) {
-                for ((t, cnt) in pMap) {
-                    val cur = legacyBudget[t] ?: 0
-                    if (cnt > cur) legacyBudget[t] = cnt
-                }
-            }
-            for ((t, cnt) in legacyFallbackCounts) {
-                val cur = legacyBudget[t] ?: 0
-                if (cnt > cur) legacyBudget[t] = cnt
-            }
-
-            val newItems = mutableListOf<MarkDigest>()
-            for (item in collected) {
-                if (item.key in migratedSet) continue
-                val t = Triple(item.subjNorm, item.dateIso, item.value)
-                val avail = legacyBudget[t] ?: 0
-                if (avail > 0) {
-                    legacyBudget[t] = avail - 1
-                    migratedSet.add(item.key)
-                } else {
-                    newItems.add(item)
-                }
-            }
-
-            migratedSet.addAll(allCurrentKeys)
-            RustCore.setStringPref(context, PREF_KNOWN_MARKS_V2, JSONArray(migratedSet.toList()).toString())
-
-            if (newItems.isNotEmpty() && isEnabled(context)) {
-                notifyMarkDigests(context, newItems)
-            }
-            return
+            newItems
         }
 
-        val newItems = collected.filter { it.key !in knownV2Set }
-        val needsPersist = newItems.isNotEmpty() || allCurrentKeys.any { it !in knownV2Set }
-        if (needsPersist) {
-            knownV2Set.addAll(allCurrentKeys)
-            RustCore.setStringPref(context, PREF_KNOWN_MARKS_V2, JSONArray(knownV2Set.toList()).toString())
-        }
-        if (newItems.isNotEmpty() && isEnabled(context)) {
-            notifyMarkDigests(context, newItems)
+        if (toNotify.isNotEmpty() && isEnabled(appCtx)) {
+            notifyMarkDigests(appCtx, toNotify)
         }
     }
 

@@ -25,21 +25,26 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class LoginActivity : AppCompatActivity() {
 
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(
+        Dispatchers.Main + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }
+    )
     private lateinit var palette: NativePalette
     private lateinit var progressOverlay: LinearLayout
     private var credentialsDialog: AlertDialog? = null
+    private var supportDialog: AlertDialog? = null
     private var dialogErrorCard: TextView? = null
     private var dialogLoginBtn: Button? = null
     private var authInFlight = false
+    private var navigatingToMain = false
 
     private val registrationLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -252,7 +257,11 @@ class LoginActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(6), dp(12), dp(4))
             setOnClickListener {
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EposApiClient.TERMS_URL))) }
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EposApiClient.TERMS_URL)).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    })
+                }
             }
         })
 
@@ -504,6 +513,7 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun showSupportDialog() {
+        supportDialog?.dismiss()
         val dialog = AlertDialog.Builder(this)
             .setTitle("Техподдержка ЭПОС")
             .setMessage(
@@ -516,6 +526,10 @@ class LoginActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             NativeThemeHelper.styleAlertDialog(this, dialog, palette)
         }
+        dialog.setOnDismissListener {
+            if (supportDialog === dialog) supportDialog = null
+        }
+        supportDialog = dialog
         dialog.show()
     }
 
@@ -535,21 +549,28 @@ class LoginActivity : AppCompatActivity() {
             showError("Введите пароль")
             return
         }
+        if (authInFlight) return
         authInFlight = true
         dialogErrorCard?.visibility = View.GONE
         dialogLoginBtn?.isEnabled = false
         progressOverlay.visibility = View.VISIBLE
 
         scope.launch {
-            val outcome = EposApiClient.loginWithPassword(this@LoginActivity, login, password)
-            authInFlight = false
-            progressOverlay.visibility = View.GONE
-            dialogLoginBtn?.isEnabled = true
-            if (outcome.success) {
-                credentialsDialog?.dismiss()
-                openMainActivity()
-            } else {
-                showError(outcome.message)
+            try {
+                val outcome = EposApiClient.loginWithPassword(this@LoginActivity, login, password)
+                if (isFinishing || isDestroyed) return@launch
+                if (outcome.success) {
+                    credentialsDialog?.dismiss()
+                    openMainActivity()
+                } else {
+                    showError(outcome.message)
+                }
+            } finally {
+                authInFlight = false
+                if (!isFinishing && !isDestroyed) {
+                    progressOverlay.visibility = View.GONE
+                    dialogLoginBtn?.isEnabled = true
+                }
             }
         }
     }
@@ -565,6 +586,8 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun openMainActivity() {
+        if (navigatingToMain || isFinishing || isDestroyed) return
+        navigatingToMain = true
         startActivity(Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         })
@@ -575,6 +598,9 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         credentialsDialog?.dismiss()
+        credentialsDialog = null
+        supportDialog?.dismiss()
+        supportDialog = null
         scope.cancel()
         super.onDestroy()
     }

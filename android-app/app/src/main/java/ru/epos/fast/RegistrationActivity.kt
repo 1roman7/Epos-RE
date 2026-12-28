@@ -138,6 +138,7 @@ class RegistrationActivity : AppCompatActivity() {
                     if (scheme == "https") {
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
                         }
@@ -151,14 +152,30 @@ class RegistrationActivity : AppCompatActivity() {
         setContentView(root)
 
         CookieManager.getInstance().removeAllCookies {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@removeAllCookies
             webView.loadUrl(EposApiClient.REGISTRATION_URL)
         }
+    }
+
+    override fun onPause() {
+        if (::webView.isInitialized) webView.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) webView.onResume()
     }
 
     inner class RegistrationJsBridge {
         @JavascriptInterface
         fun success(login: String, password: String) {
             runOnUiThread {
+                if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+                val currentUrl = webView.url.orEmpty()
+                if (!currentUrl.startsWith("https://uchebnik-epos.permkrai.ru/", ignoreCase = true)) {
+                    return@runOnUiThread
+                }
                 setResult(RESULT_OK, Intent().apply {
                     putExtra("reg_login", login)
                     putExtra("reg_password", password)
@@ -171,7 +188,16 @@ class RegistrationActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = NativeThemeHelper.dp(this, v)
 
     override fun onDestroy() {
-        webView.destroy()
+        if (::webView.isInitialized) {
+            runCatching {
+                webView.stopLoading()
+                webView.removeJavascriptInterface("MobileRegistration")
+                webView.webChromeClient = null
+                webView.webViewClient = WebViewClient()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }
+        }
         super.onDestroy()
     }
 }

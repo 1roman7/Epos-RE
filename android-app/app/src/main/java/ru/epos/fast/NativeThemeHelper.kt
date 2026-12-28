@@ -10,6 +10,7 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -598,10 +599,21 @@ object NativeThemeHelper {
             strokeJoin = Paint.Join.ROUND
         }
         private val path = Path()
+        private val cachedBounds = Rect()
+        private var hasPath = false
 
-        override fun draw(canvas: Canvas) {
-            val b = bounds
-            if (b.isEmpty) return
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rebuildPath(bounds)
+        }
+
+        private fun rebuildPath(b: Rect) {
+            cachedBounds.set(b)
+            if (b.isEmpty) {
+                path.reset()
+                hasPath = false
+                return
+            }
             val cx = b.exactCenterX()
             val cy = b.exactCenterY()
             val halfStroke = if (strokeWidthPx > 0f && strokeColor != Color.TRANSPARENT) strokeWidthPx else 0f
@@ -616,7 +628,18 @@ object NativeThemeHelper {
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
+            hasPath = true
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
+            if (!hasPath || cachedBounds != b) {
+                rebuildPath(b)
+            }
+            if (!hasPath) return
             canvas.drawPath(path, fillPaint)
+            val halfStroke = if (strokeWidthPx > 0f && strokeColor != Color.TRANSPARENT) strokeWidthPx else 0f
             if (halfStroke > 0f) {
                 canvas.drawPath(path, strokePaint)
             }
@@ -652,12 +675,21 @@ object NativeThemeHelper {
         private val path = Path()
         private val amplitude = dpF(context, 2.8f)
         private val wavelength = dpF(context, 22f)
+        private var hasPath = false
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            if (w <= 0f) return
-            val cy = height * 0.5f
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            rebuildPath(w, h)
+        }
+
+        private fun rebuildPath(wInt: Int, hInt: Int) {
+            val w = wInt.toFloat()
+            if (w <= 0f || hInt <= 0) {
+                path.reset()
+                hasPath = false
+                return
+            }
+            val cy = hInt * 0.5f
             val pad = paint.strokeWidth
             path.reset()
             var x = pad
@@ -674,7 +706,16 @@ object NativeThemeHelper {
                 }
                 x += step
             }
-            canvas.drawPath(path, paint)
+            hasPath = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (width <= 0 || height <= 0) return
+            if (!hasPath) rebuildPath(width, height)
+            if (hasPath) {
+                canvas.drawPath(path, paint)
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 
 /* Статичный 60fps-friendly холст Небесного Востока: лепестки, звёзды и золотые/ледяные искры ✦ */
-export default function GuofengLiveCanvas({ newYearTheme = false }) {
+const GuofengLiveCanvas = memo(function GuofengLiveCanvas({ newYearTheme = false }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -145,4 +145,6 @@ export default function GuofengLiveCanvas({ newYearTheme = false }) {
       }}
     />
   );
-}
+});
+
+export default GuofengLiveCanvas;

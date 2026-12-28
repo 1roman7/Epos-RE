@@ -119,11 +119,17 @@ export default function SplashPreview({ onClose }) {
     return DEFAULT_SPLASH_CONFIG;
   });
   const [exiting, setExiting] = useState(false);
-  const [wifiPhase, setWifiPhase] = useState(0);
   const canvasRef = useRef(null);
   const rootRef = useRef(null);
+  const wifiGlowRef = useRef(null);
+  const wifiLayerRefs = useRef([]);
   const closeTimerRef = useRef(null);
   const exitingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const exitDur = Math.max(180, Math.min(1200, Number(config.exit?.durationMs) || 520));
+  const exitDurRef = useRef(exitDur);
+  exitDurRef.current = exitDur;
 
   // Sync live splash/splash.json from Hot-UI / web bundle
   useEffect(() => {
@@ -160,8 +166,25 @@ export default function SplashPreview({ onClose }) {
     if (!canvas || !host) return undefined;
 
     const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
     const snowCfg = config.snow || DEFAULT_SPLASH_CONFIG.snow;
     const wifiCfg = config.wifi || DEFAULT_SPLASH_CONFIG.wifi;
+    const layerCount = wifiCfg.enabled ? (wifiCfg.layers || []).length : 0;
+    const applyWifiPhase = (phase) => {
+      let firstAlpha = 0;
+      let lastAlpha = 0;
+      for (let idx = 0; idx < layerCount; idx += 1) {
+        const alpha = computeWifiArcAlpha(phase, idx);
+        if (idx === 0) firstAlpha = alpha;
+        if (idx === layerCount - 1) lastAlpha = alpha;
+        const el = wifiLayerRefs.current[idx];
+        if (el) el.style.opacity = String(alpha);
+      }
+      const glow = Math.max(0, Math.min(1, firstAlpha * 0.45 + lastAlpha * 0.55));
+      if (wifiGlowRef.current) {
+        wifiGlowRef.current.style.opacity = String(glow);
+      }
+    };
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia &&
@@ -230,7 +253,7 @@ export default function SplashPreview({ onClose }) {
       for (let i = 0; i < flakes.length; i += 1) {
         flakes[i].y = (flakes[i].y + flakes[i].speedY * currentElapsed) % 1.0;
       }
-      setWifiPhase(forcedPhase);
+      applyWifiPhase(forcedPhase);
       resize();
       const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
       if (ro) ro.observe(host);
@@ -244,7 +267,7 @@ export default function SplashPreview({ onClose }) {
     if (ro) ro.observe(host);
 
     if (reduced) {
-      setWifiPhase(0.62);
+      applyWifiPhase(0.62);
       drawSnow(0);
       return () => {
         if (ro) ro.disconnect();
@@ -255,13 +278,14 @@ export default function SplashPreview({ onClose }) {
     let lastTs = performance.now();
     let elapsed = 0;
     let rafId = 0;
+    applyWifiPhase(0);
 
     const tick = (now) => {
       const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       elapsed += dt;
       currentElapsed = elapsed;
-      setWifiPhase((elapsed % cycleSec) / cycleSec);
+      applyWifiPhase((elapsed % cycleSec) / cycleSec);
 
       for (let i = 0; i < flakes.length; i += 1) {
         const f = flakes[i];
@@ -286,11 +310,11 @@ export default function SplashPreview({ onClose }) {
     if (exitingRef.current) return;
     exitingRef.current = true;
     setExiting(true);
-    const dur = Math.max(180, Math.min(1200, Number(config.exit?.durationMs) || 520));
     closeTimerRef.current = setTimeout(() => {
-      if (onClose) onClose();
-    }, dur);
-  }, [config.exit?.durationMs, onClose]);
+      closeTimerRef.current = null;
+      if (onCloseRef.current) onCloseRef.current();
+    }, exitDurRef.current);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -299,17 +323,24 @@ export default function SplashPreview({ onClose }) {
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, [handleClose]);
 
+  useEffect(() => () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
   const wifiLayers = config.wifi?.enabled ? config.wifi.layers || [] : [];
-  const arcAlphas = wifiLayers.map((_, idx) => computeWifiArcAlpha(wifiPhase, idx));
-  const glowStrength = Math.max(
+  wifiLayerRefs.current.length = wifiLayers.length;
+  const initialPhase = forcedPhase !== null ? forcedPhase : 0;
+  const initialArcAlphas = wifiLayers.map((_, idx) => computeWifiArcAlpha(initialPhase, idx));
+  const initialGlowStrength = Math.max(
     0,
-    Math.min(1, (arcAlphas[0] || 0) * 0.45 + (arcAlphas[arcAlphas.length - 1] || 0) * 0.55)
+    Math.min(1, (initialArcAlphas[0] || 0) * 0.45 + (initialArcAlphas[initialArcAlphas.length - 1] || 0) * 0.55)
   );
-  const exitDur = Math.max(180, Math.min(1200, Number(config.exit?.durationMs) || 520));
   const exitScale = Math.max(0.95, Math.min(1.15, Number(config.exit?.scaleTo) || 1.045));
   const logoPct = Math.round((Number(config.logoWidthFraction) || 0.295) * 1000) / 10;
   const titlePct = Math.round((Number(config.titleImageWidthFraction) || 0.288) * 1000) / 10;
@@ -365,9 +396,10 @@ export default function SplashPreview({ onClose }) {
         >
           {/* Soft turquoise glow pulsing behind the Wi-Fi waves */}
           <div
+            ref={wifiGlowRef}
             className="splash-winter-wifi-glow"
             style={{
-              opacity: glowStrength,
+              opacity: initialGlowStrength,
             }}
             aria-hidden="true"
           />
@@ -386,10 +418,13 @@ export default function SplashPreview({ onClose }) {
           {wifiLayers.map((src, idx) => (
             <img
               key={src}
+              ref={(el) => {
+                wifiLayerRefs.current[idx] = el;
+              }}
               src={assetUrl(src)}
               alt=""
               className="splash-winter-wifi-layer"
-              style={{ opacity: arcAlphas[idx] }}
+              style={{ opacity: initialArcAlphas[idx] }}
               draggable={false}
               aria-hidden="true"
             />

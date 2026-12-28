@@ -18,7 +18,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: production-release
@@ -29,6 +29,8 @@ jobs:
     name: Build & Publish Signed Release
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -49,12 +51,10 @@ jobs:
           set +x
           set -euo pipefail
 
-          if [ "${EVENT_NAME}" = "push" ]; then
-            git fetch --no-tags origin main:refs/remotes/origin/main
-            if ! git merge-base --is-ancestor "${TARGET_SHA}" origin/main; then
-              echo "::error::Release tags (v*) must point to a commit on main. Refusing to publish from a non-main commit."
-              exit 1
-            fi
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${TARGET_SHA}" origin/main; then
+            echo "::error::Production releases (v* tags and workflow_dispatch) must point to a commit on main. Refusing to publish from a non-main commit."
+            exit 1
           fi
 
           MISSING=0

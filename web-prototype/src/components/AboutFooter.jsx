@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { ExpandablePanel } from './ExpandableLessonCard';
 import { GuofengPlaque } from './GuofengOrnaments';
 import { IconChevron } from './Icons';
@@ -11,7 +11,7 @@ const OFFICIAL_LINKS = [
   { label: 'Политика конфиденциальности', href: 'https://edu-epos.permkrai.ru/privacy' },
 ];
 
-export default function AboutFooter({
+const AboutFooter = memo(function AboutFooter({
   variant = 'pixel',
   onOpenUrl = null,
 }) {
@@ -21,6 +21,10 @@ export default function AboutFooter({
   const handleLinkClick = (e, url) => {
     if (!url) return;
     const isHttp = /^https?:\/\//i.test(url);
+    const hasNativeBridge = typeof window !== 'undefined' && Boolean(window.EposNative);
+    if (!hasNativeBridge && !isHttp) {
+      return;
+    }
     if (typeof onOpenUrl === 'function') {
       e.preventDefault();
       onOpenUrl(url);
@@ -291,4 +295,6 @@ export default function AboutFooter({
       {innerContent}
     </footer>
   );
-}
+});
+
+export default AboutFooter;

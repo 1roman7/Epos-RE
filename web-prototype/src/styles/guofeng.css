@@ -2,53 +2,7 @@
    НАШ СТИЛЬ № 1: «НЕФРИТ И КИНОВАРЬ» — ЖИВАЯ АНИМИРОВАННАЯ АРХИТЕКТУРА
    ========================================================================= */
 
-/* ---------------- КЛЮЧЕВЫЕ КАДРЫ АНИМАЦИЙ (ВСЁ ДВИЖЕТСЯ ПЛАВНО) ---------------- */
-@keyframes gf-lantern-sway-l {
-  0%, 100% { transform: rotate(-4deg); }
-  50% { transform: rotate(4.5deg); }
-}
-
-@keyframes gf-lantern-sway-r {
-  0%, 100% { transform: rotate(4.2deg); }
-  50% { transform: rotate(-4deg); }
-}
-
-@keyframes gf-candle-flicker {
-  0%, 100% { opacity: 0.48; transform: scale(0.95); }
-  45% { opacity: 0.88; transform: scale(1.1); }
-  70% { opacity: 0.62; transform: scale(1.0); }
-}
-
-@keyframes gf-cloud-drift-a {
-  0%, 100% { transform: translateX(0px); }
-  50% { transform: translateX(10px); }
-}
-
-@keyframes gf-cloud-drift-b {
-  0%, 100% { transform: translateX(0px); }
-  50% { transform: translateX(-11px); }
-}
-
-@keyframes gf-branch-sway {
-  0%, 100% { transform: rotate(0deg) translateY(0px); }
-  50% { transform: rotate(0.75deg) translateY(1.5px); }
-}
-
-@keyframes gf-spin-slow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes gf-gem-glint {
-  0%, 100% { opacity: 0.85; transform: translateX(-50%) scale(1); }
-  50% { opacity: 1; transform: translateX(-50%) scale(1.09); }
-}
-
-@keyframes gf-sparkle-twinkle {
-  0%, 100% { opacity: 0.35; transform: scale(0.75) rotate(0deg); }
-  50% { opacity: 1; transform: scale(1.22) rotate(18deg); }
-}
-
+/* ---------------- КЛЮЧЕВЫЕ КАДРЫ АНИМАЦИЙ ---------------- */
 @keyframes gf-sheen-glide {
   0% { transform: translateX(-140%) skewX(-24deg); opacity: 0; }
   12% { opacity: 0.52; }
@@ -56,51 +10,10 @@
   100% { transform: translateX(260%) skewX(-24deg); opacity: 0; }
 }
 
-@keyframes gf-fan-breathe {
-  0%, 100% { transform: rotate(-2deg) scale(0.98); }
-  50% { transform: rotate(3deg) scale(1.04); }
-}
-
-@keyframes gf-ribbon-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-2.5px); }
-}
-
-@keyframes gf-tassel-sway {
-  0%, 100% { transform: rotate(-1.6deg); }
-  50% { transform: rotate(1.8deg); }
-}
-
-@keyframes gf-unfurl {
-  0% {
-    opacity: 0;
-    transform: scale(0.985);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 @keyframes gf-stamp-hit {
   0% { transform: scale(1.38) rotate(-8deg); }
   60% { transform: scale(0.9) rotate(2deg); }
   100% { transform: scale(1) rotate(0deg); }
-}
-
-@keyframes gf-jade-halo {
-  0%, 100% { transform: scale(1); opacity: 0.94; }
-  50% { transform: scale(1.03); opacity: 1; }
-}
-
-@keyframes gf-banner-wave {
-  0%, 100% { transform: rotate(-1.5deg) translateY(0px); }
-  50% { transform: rotate(1.5deg) translateY(1.5px); }
-}
-
-@keyframes gf-cube-bob {
-  0%, 100% { transform: rotate(-11deg) translateY(0px); }
-  50% { transform: rotate(-7deg) translateY(-3px); }
 }
 
 @keyframes gf-bar-flow {
@@ -122,23 +35,6 @@
   0%, 100% { transform: scale(0.92); opacity: 0.72; }
   50% { transform: scale(1.18); opacity: 1; }
 }
-
-/* Классы привязки непрерывной анимации */
-.gf-anim-lantern-l { animation: gf-lantern-sway-l 4.2s ease-in-out infinite; }
-.gf-anim-lantern-r { animation: gf-lantern-sway-r 4.6s ease-in-out infinite; }
-.gf-anim-candle { animation: gf-candle-flicker 2.1s ease-in-out infinite; transform-origin: 14px 20.5px; }
-.gf-anim-cloud-a { animation: gf-cloud-drift-a 16s ease-in-out infinite; }
-.gf-anim-cloud-b { animation: gf-cloud-drift-b 19s ease-in-out infinite; }
-.gf-anim-branch { animation: gf-branch-sway 7.5s ease-in-out infinite; }
-.gf-anim-spin-slow { animation: gf-spin-slow 52s linear infinite; }
-.gf-anim-gem { animation: gf-gem-glint 3.2s ease-in-out infinite; }
-.gf-anim-sparkle { animation: gf-sparkle-twinkle 2.6s ease-in-out infinite; }
-.gf-anim-fan { animation: gf-fan-breathe 5.5s ease-in-out infinite; }
-.gf-anim-ribbon { animation: gf-ribbon-float 4.8s ease-in-out infinite; }
-.gf-anim-tassel { animation: gf-tassel-sway 4.4s ease-in-out infinite; }
-.gf-anim-jade-halo { animation: gf-jade-halo 3.4s ease-in-out infinite; }
-.gf-anim-banner { animation: gf-banner-wave 3.8s ease-in-out infinite; }
-.gf-anim-cube { animation: gf-cube-bob 3.6s ease-in-out infinite; }
 
 .gf-reveal-pending {
   opacity: 1;
@@ -1156,25 +1052,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gf-anim-lantern-l,
-  .gf-anim-lantern-r,
-  .gf-anim-candle,
-  .gf-anim-cloud-a,
-  .gf-anim-cloud-b,
-  .gf-anim-branch,
-  .gf-anim-spin-slow,
-  .gf-anim-gem,
-  .gf-anim-sparkle,
-  .gf-anim-fan,
-  .gf-anim-ribbon,
-  .gf-anim-tassel,
-  .gf-anim-jade-halo,
-  .gf-anim-banner,
-  .gf-anim-cube,
   .gf-sheen-sweep,
   .gf-progress-flow,
   .gf-progress-flow::after,
-  .gf-live-pulse {
+  .gf-live-pulse,
+  .gf-break-pulse {
     animation: none !important;
   }
 }

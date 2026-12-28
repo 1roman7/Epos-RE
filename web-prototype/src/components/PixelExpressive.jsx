@@ -11,6 +11,62 @@ import React from 'react';
    - M3 Marks Distribution & Spark Chart
    ========================================================================= */
 
+const M3_COOKIE12_PATH = (() => {
+  const cx = 50;
+  const cy = 50;
+  const pts = 24;
+  const coords = [];
+  for (let i = 0; i < pts; i++) {
+    const a = (i * Math.PI * 2) / pts - Math.PI / 2;
+    const r = i % 2 === 0 ? 47 : 39.5;
+    coords.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  const lastMid = [(coords[pts - 1][0] + coords[0][0]) / 2, (coords[pts - 1][1] + coords[0][1]) / 2];
+  const parts = [`M ${lastMid[0].toFixed(2)} ${lastMid[1].toFixed(2)}`];
+  for (let i = 0; i < pts; i++) {
+    const c = coords[i];
+    const nx = coords[(i + 1) % pts];
+    const midX = (c[0] + nx[0]) / 2;
+    const midY = (c[1] + nx[1]) / 2;
+    parts.push(`Q ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${midX.toFixed(2)} ${midY.toFixed(2)}`);
+  }
+  parts.push('Z');
+  return parts.join(' ');
+})();
+
+const M3_SUNNY8_PATH = (() => {
+  const pts = 16;
+  const coords = [];
+  for (let i = 0; i < pts; i++) {
+    const a = (i * Math.PI * 2) / pts;
+    const r = i % 2 === 0 ? 48 : 35;
+    coords.push([50 + Math.cos(a) * r, 50 + Math.sin(a) * r]);
+  }
+  const parts = [];
+  const startMid = [(coords[pts - 1][0] + coords[0][0]) / 2, (coords[pts - 1][1] + coords[0][1]) / 2];
+  parts.push(`M ${startMid[0].toFixed(2)} ${startMid[1].toFixed(2)}`);
+  for (let i = 0; i < pts; i++) {
+    const c = coords[i];
+    const nx = coords[(i + 1) % pts];
+    parts.push(`Q ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${((c[0] + nx[0]) / 2).toFixed(2)} ${((c[1] + nx[1]) / 2).toFixed(2)}`);
+  }
+  parts.push('Z');
+  return parts.join(' ');
+})();
+
+const M3_CLOVER4_PATH =
+  'M 50 8 C 68 8, 76 18, 74 32 C 88 30, 92 40, 92 50 C 92 60, 88 70, 74 68 C 76 82, 68 92, 50 92 C 32 92, 24 82, 26 68 C 12 70, 8 60, 8 50 C 8 40, 12 30, 26 32 C 24 18, 32 8, 50 8 Z';
+
+const M3_ARCH_PATH =
+  'M 14 50 C 14 24, 30 8, 50 8 C 70 8, 86 24, 86 50 L 86 80 C 86 88, 80 92, 72 92 L 28 92 C 20 92, 14 88, 14 80 Z';
+
+const M3_SHAPE_PATHS = {
+  cookie12: M3_COOKIE12_PATH,
+  sunny8: M3_SUNNY8_PATH,
+  clover4: M3_CLOVER4_PATH,
+  arch: M3_ARCH_PATH,
+};
+
 export function M3ExpressiveShape({
   shape = 'cookie12',
   size = 44,
@@ -21,52 +77,7 @@ export function M3ExpressiveShape({
   style = {},
   children,
 }) {
-  let path = '';
-  if (shape === 'cookie12') {
-    const cx = 50;
-    const cy = 50;
-    const pts = 24;
-    const coords = [];
-    for (let i = 0; i < pts; i++) {
-      const a = (i * Math.PI * 2) / pts - Math.PI / 2;
-      const r = i % 2 === 0 ? 47 : 39.5;
-      coords.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-    }
-    const lastMid = [(coords[pts - 1][0] + coords[0][0]) / 2, (coords[pts - 1][1] + coords[0][1]) / 2];
-    const parts = [`M ${lastMid[0].toFixed(2)} ${lastMid[1].toFixed(2)}`];
-    for (let i = 0; i < pts; i++) {
-      const c = coords[i];
-      const nx = coords[(i + 1) % pts];
-      const midX = (c[0] + nx[0]) / 2;
-      const midY = (c[1] + nx[1]) / 2;
-      parts.push(`Q ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${midX.toFixed(2)} ${midY.toFixed(2)}`);
-    }
-    parts.push('Z');
-    path = parts.join(' ');
-  } else if (shape === 'sunny8') {
-    const pts = 16;
-    const coords = [];
-    for (let i = 0; i < pts; i++) {
-      const a = (i * Math.PI * 2) / pts;
-      const r = i % 2 === 0 ? 48 : 35;
-      coords.push([50 + Math.cos(a) * r, 50 + Math.sin(a) * r]);
-    }
-    const parts = [];
-    const startMid = [(coords[pts - 1][0] + coords[0][0]) / 2, (coords[pts - 1][1] + coords[0][1]) / 2];
-    parts.push(`M ${startMid[0].toFixed(2)} ${startMid[1].toFixed(2)}`);
-    for (let i = 0; i < pts; i++) {
-      const c = coords[i];
-      const nx = coords[(i + 1) % pts];
-      parts.push(`Q ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${((c[0] + nx[0]) / 2).toFixed(2)} ${((c[1] + nx[1]) / 2).toFixed(2)}`);
-    }
-    parts.push('Z');
-    path = parts.join(' ');
-  } else if (shape === 'clover4') {
-    path =
-      'M 50 8 C 68 8, 76 18, 74 32 C 88 30, 92 40, 92 50 C 92 60, 88 70, 74 68 C 76 82, 68 92, 50 92 C 32 92, 24 82, 26 68 C 12 70, 8 60, 8 50 C 8 40, 12 30, 26 32 C 24 18, 32 8, 50 8 Z';
-  } else {
-    path = 'M 14 50 C 14 24, 30 8, 50 8 C 70 8, 86 24, 86 50 L 86 80 C 86 88, 80 92, 72 92 L 28 92 C 20 92, 14 88, 14 80 Z';
-  }
+  const path = M3_SHAPE_PATHS[shape] || M3_ARCH_PATH;
 
   return (
     <div

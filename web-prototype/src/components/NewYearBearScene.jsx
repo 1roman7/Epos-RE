@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { memo, useEffect, useId, useState } from 'react';
 
 /**
  * Exact data & deterministic PRNG from EPOS-Bear.zip (card-spec.json / src/Winter.tsx)
@@ -108,7 +108,7 @@ const SKY_DUST = POINTS.slice(0, 78).map((v, i) => ({
 }));
 
 /** Exact 8-layer articulated Polar Bear SVG (art/parts/01..08 & src/Bear.tsx) */
-function BearArt() {
+const BearArt = memo(function BearArt() {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   return (
@@ -312,7 +312,7 @@ function BearArt() {
       </g>
     </svg>
   );
-}
+});
 
 function Pine({ x, y, h, snow = true, color, blue }) {
   return (
@@ -338,10 +338,6 @@ function Pine({ x, y, h, snow = true, color, blue }) {
 function Cabin() {
   return (
     <g className="ny-b-cabin">
-      <g className="ny-b-smoke" fill="none" stroke="#d7ecff" strokeLinecap="round" opacity=".65">
-        <path d="M44 -2q8-6 0-14t0-12" strokeWidth="3" />
-        <path d="M49 -31q8-4 2-12" strokeWidth="2" />
-      </g>
       <path d="M39 17V-3h10v20" fill="#364274" />
       <path d="M38-1h12" stroke="#C0D8FF" strokeWidth="4" strokeLinecap="round" />
       <path d="M0 25 19 4l24 20v22H0Z" fill="#544B84" />
@@ -367,7 +363,7 @@ function Cabin() {
  * Theme (dark/light) and palette (cobalt/sage/terracotta/lavender) are driven
  * purely by CSS custom properties so animation phase NEVER resets on switch.
  */
-export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused = false }) {
+export const NewYearWinterBearScene = memo(function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused = false }) {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   const [wave, setWave] = useState(0);
@@ -382,6 +378,7 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused 
   return (
     <div className={`ny-b-winter${isPaused ? ' ny-b-paused' : ''}`} style={{ '--ny-shift': shift }}>
       <div className="ny-b-scene-canvas">
+        {/* Static winter landscape SVG (zero animated children so Blink never re-layouts 462 paths) */}
         <svg
           aria-hidden="true"
           className="ny-b-backdrop"
@@ -418,27 +415,12 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused 
             {SKY_DUST.map((s, i) => (
               <circle key={i} cx={s.cx} cy={s.cy} r={s.r} opacity={s.opacity} fill="#fff" />
             ))}
-            {GLINTS.map(([x, y, r], i) => (
-              <path
-                key={i}
-                className="ny-b-glint"
-                style={{ animationDelay: `-${i * 0.67}s` }}
-                transform={`translate(${x} ${y}) scale(${r / 6})`}
-                d="M0-8Q0 0-6 0 0 0 0 8 0 0 6 0 0 0 0-8Z"
-                fill="#fffbd4"
-              />
-            ))}
           </g>
 
           <g className="ny-b-orbit">
             <circle cx="389" cy="61" r="74" fill={`url(#${id}glow)`} opacity=".26" />
             <g className="ny-b-night-only">
               <path d="M397 29a32 32 0 1 0 23 41 29 29 0 0 1-23-41Z" fill="#FFF3C9" />
-              <path
-                className="ny-b-glint"
-                d="M412 35q1 7 7 7-6 0-7 7-1-7-7-7 6 0 7-7Z"
-                fill="#FFF3C9"
-              />
             </g>
             <g className="ny-b-day-only">
               <circle cx="389" cy="61" r="34" fill="#FFDE80" />
@@ -453,12 +435,6 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused 
                 />
               ))}
             </g>
-          </g>
-
-          <g className="ny-b-clouds" fill="var(--ny-cloud)">
-            <path d="M161 72h140c-5-6-18-8-24-6-10-13-25-14-37-10-11-17-37-16-55 6-9 0-18 4-24 10Z" />
-            <path d="M533 101h198q-4-11-31-10c-14-24-44-22-59-11-17-36-61-28-78 6q-22 0-30 15Z" />
-            <path d="M433 91h71q-3-6-18-7c-8-12-28-10-34 0q-12 1-19 7Z" />
           </g>
 
           <g className="ny-b-distant">
@@ -546,6 +522,65 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused 
               opacity=".63"
             />
           </g>
+        </svg>
+
+        {/* Decoupled lightweight animated overlay SVG (glints, clouds, chimney smoke, shooting star) */}
+        <svg
+          aria-hidden="true"
+          className="ny-b-backdrop ny-b-anim-layer"
+          viewBox="0 0 790 280"
+          fill="none"
+          preserveAspectRatio="none"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+        >
+          <defs>
+            <clipPath id={`${id}skyClip`}>
+              <path
+                className="ny-b-distant"
+                d="M-40 0H880V160L757 95 734 113 678 67 600 139 575 124 548 136 466 66 364 142 331 117 296 135 231 87 130 155 56 115 -40 192Z"
+              />
+            </clipPath>
+          </defs>
+
+          <g className="ny-b-sky-dust">
+            {GLINTS.map(([x, y, r], i) => (
+              <path
+                key={i}
+                className="ny-b-glint"
+                style={{ animationDelay: `-${i * 0.67}s` }}
+                transform={`translate(${x} ${y}) scale(${r / 6})`}
+                d="M0-8Q0 0-6 0 0 0 0 8 0 0 6 0 0 0 0-8Z"
+                fill="#fffbd4"
+              />
+            ))}
+          </g>
+
+          <g className="ny-b-orbit">
+            <g className="ny-b-night-only">
+              <path
+                className="ny-b-glint"
+                d="M412 35q1 7 7 7-6 0-7 7-1-7-7-7 6 0 7-7Z"
+                fill="#FFF3C9"
+              />
+            </g>
+          </g>
+
+          <g clipPath={`url(#${id}skyClip)`}>
+            <g className="ny-b-clouds" fill="var(--ny-cloud)">
+              <path d="M161 72h140c-5-6-18-8-24-6-10-13-25-14-37-10-11-17-37-16-55 6-9 0-18 4-24 10Z" />
+              <path d="M533 101h198q-4-11-31-10c-14-24-44-22-59-11-17-36-61-28-78 6q-22 0-30 15Z" />
+              <path d="M433 91h71q-3-6-18-7c-8-12-28-10-34 0q-12 1-19 7Z" />
+            </g>
+          </g>
+
+          <g className="ny-b-nearby">
+            <g className="ny-b-cabin">
+              <g className="ny-b-smoke" fill="none" stroke="#d7ecff" strokeLinecap="round" opacity=".65">
+                <path d="M44 -2q8-6 0-14t0-12" strokeWidth="3" />
+                <path d="M49 -31q8-4 2-12" strokeWidth="2" />
+              </g>
+            </g>
+          </g>
 
           <g className="ny-b-shooting-star">
             <path d="m299 46 74-27-70 29Z" fill="white" />
@@ -586,7 +621,7 @@ export function NewYearWinterBearScene({ showSnow = true, dayIso = '', isPaused 
       </div>
     </div>
   );
-}
+});
 
 /**
  * Articulated 8-layer snowy Chinese pavilion/house for "Небесный Восток" (Guofeng).
@@ -655,7 +690,7 @@ function GuofengFirework({ cx, cy, r = 24, delay = '0s', dur = '7.5s' }) {
   );
 }
 
-function GuofengHouseArt() {
+const GuofengHouseArt = memo(function GuofengHouseArt() {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   return (
@@ -685,6 +720,11 @@ function GuofengHouseArt() {
           <stop offset=".55" stopColor="#FFC864" />
           <stop offset="1" stopColor="#EA8E34" />
         </linearGradient>
+        <radialGradient id={`${id}hearthGlow`}>
+          <stop offset="0%" stopColor="#FFE08C" stopOpacity=".85" />
+          <stop offset="52%" stopColor="#FFBE5C" stopOpacity=".42" />
+          <stop offset="100%" stopColor="#FF9E44" stopOpacity="0" />
+        </radialGradient>
         <linearGradient id={`${id}gold`} x1="0" y1="0" x2="1" y2="1">
           <stop stopColor="#FCE7AD" />
           <stop offset="1" stopColor="#C99842" />
@@ -732,6 +772,12 @@ function GuofengHouseArt() {
         <rect x="92" y="132" width="8" height="60" fill="#5B3628" />
         <rect x="160" y="132" width="8" height="60" fill="#5B3628" />
         <rect x="203" y="132" width="9" height="60" fill="#4E2D22" />
+        {/* Soft opacity-animated warm hearth glow (replaces 60fps software drop-shadow filter) */}
+        <g className="ny-gf-hearth-glow" pointerEvents="none">
+          <ellipse cx="74.5" cy="160" rx="24" ry="27" fill={`url(#${id}hearthGlow)`} />
+          <ellipse cx="130" cy="165" rx="37" ry="36" fill={`url(#${id}hearthGlow)`} />
+          <ellipse cx="185.5" cy="160" rx="24" ry="27" fill={`url(#${id}hearthGlow)`} />
+        </g>
         {/* Glowing shoji windows & doors */}
         <g className="ny-gf-windows">
           <rect x="61" y="142" width="27" height="36" rx="2" fill={`url(#${id}win)`} />
@@ -782,6 +828,11 @@ function GuofengHouseArt() {
         <path d="M68 95 H192 M78 95 V106 M96 95 V106 M114 95 V106 M130 95 V106 M146 95 V106 M164 95 V106 M182 95 V106" stroke="#C7984E" strokeWidth="1.4" opacity=".8" />
         {/* Upper wall */}
         <rect x="76" y="64" width="108" height="33" fill={`url(#${id}wood)`} />
+        <g className="ny-gf-hearth-glow" pointerEvents="none">
+          <ellipse cx="98" cy="82" rx="20" ry="19" fill={`url(#${id}hearthGlow)`} />
+          <ellipse cx="130" cy="82" rx="20" ry="19" fill={`url(#${id}hearthGlow)`} />
+          <ellipse cx="162" cy="82" rx="20" ry="19" fill={`url(#${id}hearthGlow)`} />
+        </g>
         <g className="ny-gf-windows">
           <rect x="86" y="70" width="24" height="24" rx="1.5" fill={`url(#${id}win)`} />
           <rect x="118" y="70" width="24" height="24" rx="1.5" fill={`url(#${id}win)`} />
@@ -848,9 +899,9 @@ function GuofengHouseArt() {
       </g>
     </svg>
   );
-}
+});
 
-export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPaused = false }) {
+export const NewYearGuofengPavilionScene = memo(function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPaused = false }) {
   const rawId = useId();
   const id = rawId.replace(/:/g, '');
   const [wave, setWave] = useState(0);
@@ -865,6 +916,7 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPa
   return (
     <div className={`ny-b-winter ny-gf-winter${isPaused ? ' ny-b-paused' : ''}`} style={{ '--ny-shift': shift }}>
       <div className="ny-b-scene-canvas">
+        {/* Static Guofeng night landscape SVG (zero animated children) */}
         <svg
           aria-hidden="true"
           className="ny-b-backdrop ny-gf-backdrop"
@@ -904,7 +956,7 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPa
           <path fill={`url(#${id}sky)`} d="M0 0h790v280H0Z" />
           <ellipse cx="555" cy="182" rx="220" ry="90" fill={`url(#${id}warmGlow)`} />
 
-          {/* Starfield & twinkling 4-point glints */}
+          {/* Static starfield */}
           <g className="ny-b-sky-dust">
             {SKY_DUST.map((s, i) => (
               <circle
@@ -916,38 +968,12 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPa
                 fill={i % 4 === 0 ? '#FFE9B5' : '#FFFFFF'}
               />
             ))}
-            {GLINTS.map(([x, y, r], i) => (
-              <path
-                key={i}
-                className="ny-b-glint"
-                style={{ animationDelay: `-${i * 0.67}s` }}
-                transform={`translate(${x} ${y}) scale(${r / 6})`}
-                d="M0-8Q0 0-6 0 0 0 0 8 0 0 6 0 0 0 0-8Z"
-                fill={i % 2 === 0 ? '#FFE9A6' : '#FFFFFF'}
-              />
-            ))}
           </g>
-
-          {/* Soft golden New Year firework bursts */}
-          <GuofengFirework cx={648} cy={48} r={30} delay="-1.2s" dur="7.6s" />
-          <GuofengFirework cx={686} cy={78} r={19} delay="-4.1s" dur="8.8s" />
 
           {/* Crescent moon with day-change parallax */}
           <g className="ny-b-orbit">
             <circle cx="386" cy="56" r="76" fill={`url(#${id}moonGlow)`} />
             <path d="M394 24a30 30 0 1 0 21 39 27 27 0 0 1-21-39Z" fill="#FFF2BF" />
-            <path
-              className="ny-b-glint"
-              d="M412 31q1 7 7 7-6 0-7 7-1-7-7-7 6 0 7-7Z"
-              fill="#FFF2BF"
-            />
-          </g>
-
-          {/* Drifting clouds */}
-          <g className="ny-b-clouds" fill="#9BB8F2" opacity=".18">
-            <path d="M161 72h140c-5-6-18-8-24-6-10-13-25-14-37-10-11-17-37-16-55 6-9 0-18 4-24 10Z" />
-            <path d="M510 104h200q-4-11-31-10c-14-24-44-22-59-11-17-36-61-28-78 6q-22 0-32 15Z" />
-            <path d="M380 116h86q-3-7-22-8c-9-13-32-11-40 0q-14 1-24 8Z" />
           </g>
 
           {/* Distant snowy mountain peaks (parallax 4*shift) */}
@@ -977,6 +1003,59 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPa
 
           {/* Foreground snowbank edge fading to #08153e */}
           <path d="M0 226 Q180 210 385 236 T810 222 V280 H0 Z" fill="#0A1B47" opacity=".76" />
+        </svg>
+
+        {/* Decoupled lightweight animated overlay SVG (glints, fireworks, clouds, shooting star) */}
+        <svg
+          aria-hidden="true"
+          className="ny-b-backdrop ny-gf-backdrop ny-b-anim-layer"
+          viewBox="0 0 790 280"
+          fill="none"
+          preserveAspectRatio="none"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+        >
+          <defs>
+            <clipPath id={`${id}gfSkyClip`}>
+              <path
+                className="ny-b-distant"
+                d="M-40 0H860V132L820 132 748 152 668 96 602 162 528 108 455 162 388 122 318 158 248 106 138 176 65 138 -40 222Z"
+              />
+            </clipPath>
+          </defs>
+
+          <g className="ny-b-sky-dust">
+            {GLINTS.map(([x, y, r], i) => (
+              <path
+                key={i}
+                className="ny-b-glint"
+                style={{ animationDelay: `-${i * 0.67}s` }}
+                transform={`translate(${x} ${y}) scale(${r / 6})`}
+                d="M0-8Q0 0-6 0 0 0 0 8 0 0 6 0 0 0 0-8Z"
+                fill={i % 2 === 0 ? '#FFE9A6' : '#FFFFFF'}
+              />
+            ))}
+          </g>
+
+          {/* Soft golden New Year firework bursts */}
+          <GuofengFirework cx={648} cy={48} r={30} delay="-1.2s" dur="7.6s" />
+          <GuofengFirework cx={686} cy={78} r={19} delay="-4.1s" dur="8.8s" />
+
+          <g className="ny-b-orbit">
+            <path
+              className="ny-b-glint"
+              d="M412 31q1 7 7 7-6 0-7 7-1-7-7-7 6 0 7-7Z"
+              fill="#FFF2BF"
+            />
+          </g>
+
+          {/* Drifting clouds clipped cleanly above mountains */}
+          <g clipPath={`url(#${id}gfSkyClip)`}>
+            <g className="ny-b-clouds" fill="#9BB8F2" opacity=".18">
+              <path d="M161 72h140c-5-6-18-8-24-6-10-13-25-14-37-10-11-17-37-16-55 6-9 0-18 4-24 10Z" />
+              <path d="M510 104h200q-4-11-31-10c-14-24-44-22-59-11-17-36-61-28-78 6q-22 0-32 15Z" />
+              <path d="M380 116h86q-3-7-22-8c-9-13-32-11-40 0q-14 1-24 8Z" />
+            </g>
+          </g>
 
           {/* Shooting star */}
           <g className="ny-b-shooting-star">
@@ -1021,7 +1100,7 @@ export function NewYearGuofengPavilionScene({ showSnow = true, dayIso = '', isPa
       </div>
     </div>
   );
-}
+});
 
 /** Exact 7-loop wavy progress indicator from EPOS-Bear.zip (art/wave.svg) */
 export function NewYearWaveProgress({ completed = 0, total = 0, fraction = null }) {

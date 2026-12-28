@@ -213,13 +213,13 @@ function resolveNowMinutes(nowInput) {
 
 /**
  * Lightweight ticking hook that updates only when the local wall-clock minute changes
- * (or when the WebView/tab returns to foreground). Pass intervalMs <= 0 to disable internal timer.
+ * (or when the WebView/tab returns to foreground). Pass intervalMs <= 0 or enabled = false to pause.
  */
-export function useNowMinutes(intervalMs = 15000) {
+export function useNowMinutes(intervalMs = 15000, enabled = true) {
   const [nowMinutes, setNowMinutes] = useState(() => readLocalNowMinutes());
 
   useEffect(() => {
-    if (!intervalMs || intervalMs <= 0 || typeof window === 'undefined') return undefined;
+    if (!enabled || !intervalMs || intervalMs <= 0 || typeof window === 'undefined') return undefined;
     const sync = () => {
       const next = readLocalNowMinutes();
       setNowMinutes((prev) => (prev === next ? prev : next));
@@ -242,7 +242,7 @@ export function useNowMinutes(intervalMs = 15000) {
       }
       window.removeEventListener('focus', sync);
     };
-  }, [intervalMs]);
+  }, [intervalMs, enabled]);
 
   return nowMinutes;
 }
@@ -444,7 +444,7 @@ export function computeScheduleLiveState(rawLessons, nowDate = new Date(), isTod
 }
 
 /**
- * Builds day timeline items inserting explicit break slots (1..90 min, non-overlapping)
+ * Builds day timeline items inserting explicit break slots (1..120 min, non-overlapping)
  * between consecutive non-cancelled lessons.
  */
 export function buildTimelineSlots(lessons, liveState, isToday = true) {
@@ -468,7 +468,7 @@ export function buildTimelineSlots(lessons, liveState, isToday = true) {
 
     if (!lesson.cancelled && prevNonCancelled && startM != null && prevNonCancelled.endM != null) {
       const gap = startM - prevNonCancelled.endM;
-      if (gap >= 1 && gap <= 90) {
+      if (gap >= 1 && gap <= 120) {
         const brStart = prevNonCancelled.lesson.timeEnd || formatMinutesToHhMm(prevNonCancelled.endM);
         const brEnd = lesson.timeStart || formatMinutesToHhMm(startM);
         const isActive = Boolean(
@@ -513,7 +513,9 @@ export function buildTimelineSlots(lessons, liveState, isToday = true) {
     });
 
     if (!lesson.cancelled) {
-      prevNonCancelled = { lesson, idx, startM, endM };
+      if (!prevNonCancelled || prevNonCancelled.endM == null || (endM != null && endM > prevNonCancelled.endM)) {
+        prevNonCancelled = { lesson, idx, startM, endM };
+      }
     }
   });
 

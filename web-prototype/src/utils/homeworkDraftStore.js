@@ -211,15 +211,29 @@ export function clearDrafts(key) {
   notifyKey(key);
 }
 
+export function clearAllDrafts() {
+  const keys = Array.from(buckets.keys());
+  if (keys.length === 0) return;
+  keys.forEach((key) => {
+    const prev = buckets.get(key);
+    if (prev && Array.isArray(prev.drafts)) {
+      prev.drafts.forEach((d) => revokePreviewUrl(d.previewUrl));
+    }
+    buckets.delete(key);
+    notifyKey(key);
+  });
+}
+
 export function setAnswerComment(key, text) {
   if (!key) return;
   const prev = getOrCreateBucket(key);
   const nextText = String(text ?? '');
-  if (prev.commentDirty && prev.answerComment === nextText) return;
+  const nextDirty = nextText.length > 0;
+  if (prev.commentDirty === nextDirty && prev.answerComment === nextText) return;
   setBucket(key, {
     ...prev,
     answerComment: nextText,
-    commentDirty: true,
+    commentDirty: nextDirty,
   });
 }
 

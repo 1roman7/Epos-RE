@@ -4,8 +4,8 @@
         name="ota_apks"
         path="ota/" />
     <cache-path
-        name="ota_cache"
-        path="ota/" />
+        name="downloads_cache"
+        path="downloads/" />
     <files-path
         name="downloads"
         path="downloads/" />

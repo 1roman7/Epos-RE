@@ -89,10 +89,21 @@
   padding: 0 10px 12px;
 }
 
-.ny-b-paused,
-.ny-b-paused *,
-.ny-b-paused *::before,
-.ny-b-paused *::after {
+.ny-b-paused .ny-b-flakes > i,
+.ny-b-paused .ny-b-glint,
+.ny-b-paused .ny-b-clouds,
+.ny-b-paused .ny-b-smoke,
+.ny-b-paused .ny-b-shooting-star,
+.ny-b-paused .ny-b-head,
+.ny-b-paused .ny-b-eyes,
+.ny-b-paused .ny-b-scarf-tail,
+.ny-b-paused .ny-b-book,
+.ny-b-paused .ny-gf-smoke,
+.ny-b-paused .ny-gf-windows,
+.ny-b-paused .ny-gf-hearth-glow,
+.ny-b-paused .ny-gf-lantern-l,
+.ny-b-paused .ny-gf-lantern-r,
+.ny-b-paused .ny-gf-firework {
   animation-play-state: paused !important;
 }
 
@@ -103,6 +114,15 @@
   --ny-on-primary: #0c2d56;
   --ny-container: #2c4368;
   --ny-on-container: #d8e6ff;
+}
+
+/* Skip no-op hue-rotate(0deg) filter passes on default Cobalt seed */
+.app-device.theme-pixel[data-px-seed='blue'] .ny-b-winter::before,
+.app-device.theme-pixel[data-px-seed='blue'] .ny-b-winter::after,
+.app-device.theme-pixel[data-px-seed='blue'] .ny-b-scene-canvas::after,
+.app-device.theme-pixel[data-px-seed='blue'] .ny-b-backdrop,
+.app-device.theme-pixel[data-px-seed='blue'] .ny-b-orbit {
+  filter: none;
 }
 
 .app-device.theme-pixel[data-px-seed='sage'] .ny-hero-card:not(.ny-hero-card--guofeng) {
@@ -460,7 +480,6 @@
   border-radius: 50%;
   aspect-ratio: 1;
   background: #ffffff;
-  will-change: transform, opacity;
   animation: ny-b-fall linear infinite;
 }
 
@@ -1019,6 +1038,10 @@
   animation: ny-gf-hearth 4.5s ease-in-out infinite;
 }
 
+.ny-gf-hearth-glow {
+  animation: ny-gf-hearth-glow 4.5s ease-in-out infinite;
+}
+
 .ny-gf-lantern-l {
   transform-box: view-box;
   transform-origin: 42px 136px;
@@ -1062,6 +1085,10 @@
   animation: ny-gf-hearth-greet 1.5s ease-in-out;
 }
 
+.ny-gf-house-touch.is-waving .ny-gf-hearth-glow {
+  animation: ny-gf-hearth-glow-greet 1.5s ease-in-out;
+}
+
 .ny-gf-house-touch.is-waving .ny-gf-greeting {
   animation: ny-b-love 1.58s var(--ny-spring) both;
 }
@@ -1069,11 +1096,6 @@
 /* Subtle festive holiday lantern warmth on Guofeng topbar when New Year mode is ON */
 .app-device.theme-guofeng.is-ny-guofeng .gf-topbar {
   box-shadow: 0 8px 24px rgba(2, 0, 36, 0.56), inset 0 -1px 0 rgba(246, 220, 157, 0.42);
-}
-
-.app-device.theme-guofeng.is-ny-guofeng .gf-anim-lantern-l,
-.app-device.theme-guofeng.is-ny-guofeng .gf-anim-lantern-r {
-  filter: drop-shadow(0 0 8px rgba(255, 138, 76, 0.48));
 }
 
 /* ---------- Settings Switch for Guofeng ---------- */
@@ -1205,13 +1227,23 @@
 }
 
 @keyframes ny-gf-hearth {
-  0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 190, 92, 0.45)); opacity: 0.92; }
-  50% { filter: drop-shadow(0 0 7px rgba(255, 206, 112, 0.82)); opacity: 1; }
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 1; }
 }
 
 @keyframes ny-gf-hearth-greet {
-  0%, 100% { filter: drop-shadow(0 0 4px rgba(255, 190, 92, 0.5)); }
-  35%, 65% { filter: drop-shadow(0 0 12px rgba(255, 224, 140, 1)); }
+  0%, 100% { opacity: 0.9; }
+  35%, 65% { opacity: 1; }
+}
+
+@keyframes ny-gf-hearth-glow {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.92; }
+}
+
+@keyframes ny-gf-hearth-glow-greet {
+  0%, 100% { opacity: 0.5; }
+  35%, 65% { opacity: 1; }
 }
 
 @keyframes ny-gf-sway-l {

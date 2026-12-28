@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 const DIST = path.resolve('dist');
+const DIST_PREFIX = DIST.endsWith(path.sep) ? DIST : DIST + path.sep;
 const PORT = 5173;
 
 const MIME = {
@@ -12,14 +13,15 @@ const MIME = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
   '.json': 'application/json',
   '.map': 'application/json',
 };
 
 const server = http.createServer((req, res) => {
   const cleanUrl = (req.url || '/').split('?')[0];
-  let filePath = path.join(DIST, cleanUrl === '/' ? 'index.html' : cleanUrl);
-  if (!filePath.startsWith(DIST) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  let filePath = path.resolve(DIST, cleanUrl === '/' ? 'index.html' : cleanUrl.replace(/^\/+/, ''));
+  if (!filePath.startsWith(DIST_PREFIX) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST, 'index.html');
   }
   const ext = path.extname(filePath).toLowerCase();

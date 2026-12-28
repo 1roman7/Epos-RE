@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { IconCheck, IconDownload } from './Icons';
 import { M3ExpressiveShape, M3WavyProgressBar } from './PixelExpressive';
 
@@ -21,7 +21,7 @@ function formatApkSizeMb(sizeBytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
-export default function UpdateModal({
+const UpdateModal = memo(function UpdateModal({
   updateState,
   uiStyle = 'pixel',
   onInstall,
@@ -601,4 +601,6 @@ export default function UpdateModal({
       </div>
     </div>
   );
-}
+});
+
+export default UpdateModal;

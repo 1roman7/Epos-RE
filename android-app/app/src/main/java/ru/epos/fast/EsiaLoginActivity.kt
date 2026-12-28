@@ -28,15 +28,19 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class EsiaLoginActivity : AppCompatActivity() {
 
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(
+        Dispatchers.Main + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }
+    )
     private lateinit var palette: NativePalette
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
@@ -161,18 +165,18 @@ class EsiaLoginActivity : AppCompatActivity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val url = request?.url?.toString().orEmpty()
-                    if (interceptUrl(view, url)) return true
+                    if (interceptUrl(view, url, isNavigation = true)) return true
                     return super.shouldOverrideUrlLoading(view, request)
                 }
 
                 @Suppress("DEPRECATION")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                    if (interceptUrl(view, url.orEmpty())) return true
+                    if (interceptUrl(view, url.orEmpty(), isNavigation = true)) return true
                     return super.shouldOverrideUrlLoading(view, url)
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    if (!url.isNullOrBlank() && interceptUrl(view, url)) {
+                    if (!url.isNullOrBlank() && interceptUrl(view, url, isNavigation = false)) {
                         return
                     }
                     super.onPageStarted(view, url, favicon)
@@ -181,7 +185,7 @@ class EsiaLoginActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (!url.isNullOrBlank()) {
-                        interceptUrl(view, url)
+                        interceptUrl(view, url, isNavigation = false)
                     }
                 }
 
@@ -198,7 +202,7 @@ class EsiaLoginActivity : AppCompatActivity() {
                         if (isMainFrame) {
                             view?.stopLoading()
                             if (failedUrl.isNotBlank()) {
-                                interceptUrl(view, failedUrl)
+                                interceptUrl(view, failedUrl, isNavigation = true)
                             }
                         }
                         return
@@ -322,36 +326,65 @@ class EsiaLoginActivity : AppCompatActivity() {
         webView.loadUrl(startUrl)
     }
 
-    private fun extractTokenFromRedirectUrl(rawUrl: String): String {
-        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
-        val paramKeys = listOf("token", "code", "long_token", "auth_token", "access_token")
-        if (uri != null && uri.isHierarchical) {
-            for (key in paramKeys) {
-                val value = runCatching { uri.getQueryParameter(key) }.getOrNull()?.trim().orEmpty()
-                if (value.isNotBlank()) return value
-            }
-            val fragment = uri.fragment.orEmpty()
-            if (fragment.contains('=')) {
-                val fragUri = runCatching { Uri.parse("https://dummy/?$fragment") }.getOrNull()
-                if (fragUri != null) {
-                    for (key in paramKeys) {
-                        val value = runCatching { fragUri.getQueryParameter(key) }.getOrNull()?.trim().orEmpty()
-                        if (value.isNotBlank()) return value
-                    }
-                }
-            }
-            val hasExplicitError = !runCatching { uri.getQueryParameter("error") }.getOrNull().isNullOrBlank() ||
-                !runCatching { uri.getQueryParameter("error_description") }.getOrNull().isNullOrBlank()
-            if (hasExplicitError) return ""
+    private fun matchesDomain(host: String, domain: String): Boolean =
+        host == domain || host.endsWith(".$domain")
+
+    private fun isAllowedFallbackAuthUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return false
+        if (trimmed.startsWith("diaryperm://", ignoreCase = true)) return true
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (host.isBlank()) return false
+        return matchesDomain(host, "permkrai.ru") ||
+            matchesDomain(host, "gosuslugi.ru") ||
+            matchesDomain(host, "max.ru")
+    }
+
+    private fun isAllowedWebViewAuthHost(host: String): Boolean {
+        if (host.isBlank()) return false
+        return matchesDomain(host, "permkrai.ru") ||
+            matchesDomain(host, "gosuslugi.ru") ||
+            matchesDomain(host, "max.ru") ||
+            matchesDomain(host, "sberbank.ru") ||
+            matchesDomain(host, "tbank.ru") ||
+            matchesDomain(host, "vtb.ru")
+    }
+
+    private fun isSafeExternalIntent(parsedIntent: Intent): Boolean {
+        val action = parsedIntent.action
+        if (action != null && action != Intent.ACTION_VIEW) return false
+        if (action == null) parsedIntent.action = Intent.ACTION_VIEW
+        val targetPkg = parsedIntent.`package`
+        if (!targetPkg.isNullOrBlank() && targetPkg.equals(packageName, ignoreCase = true)) {
+            return false
         }
-        val eqIdx = rawUrl.lastIndexOf('=')
-        if (eqIdx >= 0 && eqIdx + 1 < rawUrl.length) {
-            val rawToken = rawUrl.substring(eqIdx + 1)
-                .substringBefore('&')
-                .substringBefore('#')
-                .trim()
-            if (rawToken.isNotBlank()) {
-                return runCatching { Uri.decode(rawToken).trim() }.getOrDefault(rawToken)
+        val dataUri = parsedIntent.data ?: return false
+        val dataScheme = dataUri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        if (dataScheme.isBlank()) return false
+        if (dataScheme in setOf("file", "content", "android-app", "package", "javascript", "data", "blob")) {
+            return false
+        }
+        return true
+    }
+
+    private fun extractTokenFromRedirectUrl(rawUrl: String): String {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return ""
+        val paramKeys = listOf("token", "code", "long_token", "auth_token", "access_token")
+        if (!uri.isHierarchical) return ""
+        for (key in paramKeys) {
+            val value = runCatching { uri.getQueryParameter(key) }.getOrNull()?.trim().orEmpty()
+            if (value.isNotBlank()) return value
+        }
+        val fragment = uri.fragment.orEmpty()
+        if (fragment.contains('=')) {
+            val fragUri = runCatching { Uri.parse("https://dummy/?$fragment") }.getOrNull()
+            if (fragUri != null) {
+                for (key in paramKeys) {
+                    val value = runCatching { fragUri.getQueryParameter(key) }.getOrNull()?.trim().orEmpty()
+                    if (value.isNotBlank()) return value
+                }
             }
         }
         return ""
@@ -376,14 +409,10 @@ class EsiaLoginActivity : AppCompatActivity() {
             .trim()
         if (rawVal.isBlank()) return null
         val decoded = runCatching { Uri.decode(rawVal).trim() }.getOrDefault(rawVal)
-        return decoded.takeIf {
-            it.startsWith("http://", ignoreCase = true) ||
-                it.startsWith("https://", ignoreCase = true) ||
-                it.startsWith("diaryperm://", ignoreCase = true)
-        }
+        return decoded.takeIf { isAllowedFallbackAuthUrl(it) }
     }
 
-    private fun interceptUrl(view: WebView?, url: String): Boolean {
+    private fun interceptUrl(view: WebView?, url: String, isNavigation: Boolean): Boolean {
         if (url.isBlank()) return false
 
         if (handlingCallback) {
@@ -423,19 +452,24 @@ class EsiaLoginActivity : AppCompatActivity() {
                 parsedIntent.addCategory(Intent.CATEGORY_BROWSABLE)
                 parsedIntent.component = null
                 parsedIntent.selector = null
-                val launched = runCatching {
-                    startActivity(parsedIntent)
-                    true
+                val launched = if (isSafeExternalIntent(parsedIntent)) {
+                    runCatching {
+                        startActivity(parsedIntent)
+                        true
+                    }
+                } else {
+                    Result.failure(SecurityException("Blocked unsafe intent URI"))
                 }
                 if (launched.isSuccess) {
                     return true
                 }
-                val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: extractIntentFallbackUrl(url)
+                val rawExtraFallback = parsedIntent.getStringExtra("browser_fallback_url")
+                    ?.trim()
+                    ?.takeIf { isAllowedFallbackAuthUrl(it) }
+                val fallbackUrl = rawExtraFallback ?: extractIntentFallbackUrl(url)
                 if (!fallbackUrl.isNullOrBlank()) {
                     if (fallbackUrl.startsWith("diaryperm://", ignoreCase = true)) {
-                        return interceptUrl(view, fallbackUrl)
+                        return interceptUrl(view, fallbackUrl, isNavigation = false)
                     }
                     view?.loadUrl(fallbackUrl)
                     return true
@@ -447,7 +481,7 @@ class EsiaLoginActivity : AppCompatActivity() {
                 val fallbackUrl = extractIntentFallbackUrl(url)
                 if (!fallbackUrl.isNullOrBlank()) {
                     if (fallbackUrl.startsWith("diaryperm://", ignoreCase = true)) {
-                        return interceptUrl(view, fallbackUrl)
+                        return interceptUrl(view, fallbackUrl, isNavigation = false)
                     }
                     view?.loadUrl(fallbackUrl)
                     return true
@@ -456,11 +490,16 @@ class EsiaLoginActivity : AppCompatActivity() {
             return true
         }
 
+        val uri = runCatching { Uri.parse(url) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
+        val path = uri?.path.orEmpty()
+
         // 3. RSAAG direct token/code redirect
-        if (url.startsWith("https://edu-epos.permkrai.ru//rsaag", ignoreCase = true) ||
-            url.startsWith("https://edu-epos.permkrai.ru/rsaag", ignoreCase = true)
+        if (scheme == "https" &&
+            host == "edu-epos.permkrai.ru" &&
+            (path.startsWith("/rsaag", ignoreCase = true) || path.startsWith("//rsaag", ignoreCase = true))
         ) {
-            val uri = runCatching { Uri.parse(url) }.getOrNull()
             val token = if (uri != null && uri.isHierarchical) {
                 listOf("token", "code", "long_token", "auth_token", "access_token")
                     .firstNotNullOfOrNull { k ->
@@ -479,31 +518,77 @@ class EsiaLoginActivity : AppCompatActivity() {
             }
         }
 
-        // 4. Uchebnik SUDIR redirect with ?code=...
-        if (mode == "sudir" && url.contains("uchebnik") && url.contains("code=")) {
-            val code = runCatching { Uri.parse(url).getQueryParameter("code") }.getOrNull()?.trim().orEmpty()
+        // 4. Uchebnik SUDIR redirect with ?code=... (strict origin + path verification)
+        if (mode == "sudir" &&
+            scheme == "https" &&
+            host == "uchebnik-epos.permkrai.ru" &&
+            path.startsWith("/sudir", ignoreCase = true)
+        ) {
+            val code = runCatching { uri?.getQueryParameter("code") }.getOrNull()?.trim().orEmpty()
             if (code.isNotBlank()) {
                 view?.stopLoading()
                 handlingCallback = true
                 showLoadingState()
-                val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+                val cookies = CookieManager.getInstance().getCookie(EposApiClient.UCHEBNIK_BASE).orEmpty()
                 completeSudirAuth(code, cookies)
                 return true
             }
         }
 
-        // 5. Any other non-web scheme (e.g. max://, gosuslugi://, tel:, mailto:) — prevent ERR_UNKNOWN_URL_SCHEME
-        val scheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull()
-        if (!scheme.isNullOrBlank() && scheme !in setOf("http", "https", "about", "data", "javascript", "blob")) {
-            view?.stopLoading()
-            if (scheme !in setOf("file", "content", "android-app", "package")) {
+        // 5. Restrict in-WebView HTTPS navigation to allowlisted auth domains; open others externally
+        if (scheme == "https") {
+            if (isAllowedWebViewAuthHost(host)) {
+                return false
+            }
+            if (isNavigation && uri != null && host.isNotBlank()) {
+                view?.stopLoading()
                 runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+                return true
+            }
+            return false
+        }
+
+        if (scheme == "http") {
+            if (isNavigation && uri != null) {
+                view?.stopLoading()
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     })
                 }
             }
             return true
+        }
+
+        if (scheme == "about") {
+            return false
+        }
+
+        // 6. Block dangerous/local schemes; open safe external app deep links (max://, gosuslugi://, tel:, mailto:)
+        if (scheme.isNotBlank()) {
+            if (scheme in setOf("file", "content", "android-app", "package", "javascript", "data", "blob")) {
+                if (isNavigation) {
+                    view?.stopLoading()
+                    return true
+                }
+                return false
+            }
+            if (isNavigation && uri != null) {
+                view?.stopLoading()
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+                return true
+            }
         }
 
         return false
@@ -547,17 +632,38 @@ class EsiaLoginActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         if (outcome.success) {
             Toast.makeText(this, outcome.message, Toast.LENGTH_SHORT).show()
-            if (callingActivity == null) {
-                startActivity(Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                })
-                finish()
+            if (::webView.isInitialized) {
+                runCatching {
+                    webView.stopLoading()
+                    webView.clearCache(true)
+                    webView.clearHistory()
+                    webView.clearFormData()
+                }
+            }
+            val completeFinish = {
+                if (!isFinishing && !isDestroyed) {
+                    if (callingActivity == null) {
+                        startActivity(Intent(this, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        })
+                        finish()
+                    } else {
+                        setResult(RESULT_OK, Intent().apply {
+                            putExtra("auth_label", outcome.label)
+                            putExtra("auth_message", outcome.message)
+                        })
+                        finish()
+                    }
+                }
+            }
+            val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+            if (cm != null) {
+                cm.removeAllCookies {
+                    runCatching { cm.flush() }
+                    runOnUiThread { completeFinish() }
+                }
             } else {
-                setResult(RESULT_OK, Intent().apply {
-                    putExtra("auth_label", outcome.label)
-                    putExtra("auth_message", outcome.message)
-                })
-                finish()
+                completeFinish()
             }
         } else {
             Toast.makeText(this, outcome.message, Toast.LENGTH_LONG).show()
@@ -567,9 +673,27 @@ class EsiaLoginActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = NativeThemeHelper.dp(this, v)
 
+    override fun onPause() {
+        if (::webView.isInitialized) webView.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) webView.onResume()
+    }
+
     override fun onDestroy() {
         scope.cancel()
-        if (::webView.isInitialized) webView.destroy()
+        if (::webView.isInitialized) {
+            runCatching {
+                webView.stopLoading()
+                webView.webChromeClient = null
+                webView.webViewClient = WebViewClient()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }
+        }
         super.onDestroy()
     }
 }

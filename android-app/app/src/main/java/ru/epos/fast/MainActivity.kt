@@ -1,6 +1,8 @@
 package ru.epos.fast
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
@@ -26,6 +28,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -38,9 +41,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +61,7 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : AppCompatActivity() {
@@ -63,12 +69,27 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val HOT_UI_WATCHDOG_MS = 4500L
         private const val SPLASH_FALLBACK_MS = 4500L
+        private const val RESUME_REFRESH_COOLDOWN_MS = 15_000L
         private const val HW_DRAFTS_DIR = "hw_drafts"
         private const val MAX_HW_ATTACHMENT_BYTES = 15L * 1024L * 1024L
         private const val MAX_HW_ATTACHMENTS = 10
         private const val HW_DRAFT_TTL_MS = 24L * 60L * 60L * 1000L
         private const val HW_DRAFT_THUMB_MAX_PX = 120
         private const val HW_DRAFT_THUMB_QUALITY = 68
+        private val ALLOWED_NOTIF_TABS = setOf("diary", "marks", "attendance", "library", "profile", "journal")
+        private val ISO_DATE_EXACT_RE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+        private const val WEB_ASSET_CSP =
+            "default-src 'self' https://app.epos.local data: blob:; " +
+                "style-src 'self' 'unsafe-inline' https://app.epos.local; " +
+                "script-src 'self' 'unsafe-inline' https://app.epos.local; " +
+                "img-src 'self' https://app.epos.local data: blob:; " +
+                "font-src 'self' https://app.epos.local data:; " +
+                "connect-src 'self' https://app.epos.local; " +
+                "object-src 'none'; " +
+                "base-uri 'self'"
+
+        @Volatile
+        private var lastSyncedLauncherStyle: String = ""
     }
 
     private lateinit var rootContainer: FrameLayout
@@ -76,11 +97,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var otaManager: OtaUpdateManager
     private var splashOverlay: SplashOverlayView? = null
     private var splashWebView: WebView? = null
+    @Volatile
     private var activeSplashConfig: SplashOverlayView.RemoteSplashConfig? = null
     private var splashCreatedAtUptimeMs = 0L
     private var splashDismissed = false
     private var splashExitScheduled = false
     private var splashDismissRunnable: Runnable? = null
+    private var splashSafetyTimeoutRunnable: Runnable? = null
     private var splashFrameWaitActive = false
     private var splashLayerWarmActive = false
     private var postSplashStartupDone = false
@@ -90,9 +113,15 @@ class MainActivity : AppCompatActivity() {
     private var pendingLiveHotUiReload = false
     private var webAppReadyReceived = false
     private var initialSyncTriggered = false
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(
+        Dispatchers.Main + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }
+    )
+    @Volatile
     private var safeTopDp = 0
+    @Volatile
     private var safeBottomDp = 0
+    @Volatile
+    private var cachedShouldShowNotifRationale = false
 
     private var watchdogRunnable: Runnable? = null
     private var splashFallbackRunnable: Runnable? = null
@@ -100,7 +129,12 @@ class MainActivity : AppCompatActivity() {
     private var activeQuickMarksJob: Job? = null
     @Volatile
     private var activeFetchWeekKey: String = ""
+    @Volatile
+    private var activeFetchIncludesProgress: Boolean = false
+    @Volatile
+    private var activeFetchIncludesSecondary: Boolean = false
     private val liveFetchSeq = AtomicLong(0L)
+    private val sessionRedirectInProgress = AtomicBoolean(false)
     @Volatile
     private var lastLiveFetchAtMs: Long = 0L
     @Volatile
@@ -109,6 +143,8 @@ class MainActivity : AppCompatActivity() {
     private var lastKnownWeekTo: String = ""
     @Volatile
     private var liveHotUiReloadPending = false
+    private var pendingPreSplashLiveEnvelope: JSONObject? = null
+    private var pendingPreSplashLiveEnvelopeJson: String? = null
     private var waitingNotifSettings = false
     private var wasSystemNotifGranted = false
     @Volatile
@@ -116,14 +152,25 @@ class MainActivity : AppCompatActivity() {
     private val notifTargetLock = Any()
     private val notifTargetSeq = AtomicLong(1L)
 
+    private val otaStateListener: (String) -> Unit = { json -> pushUpdateStateToWeb(json) }
+    private val otaReloadListener: (Int) -> Unit = {
+        runOnUiThread {
+            triggerLiveHotUiReload()
+        }
+    }
+
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        refreshNotifRationaleCache()
         if (granted) {
             val newlyGranted = !wasSystemNotifGranted
             wasSystemNotifGranted = true
             waitingNotifSettings = false
             MarkNotificationHelper.setEnabled(this, true)
+            if (MarkNotificationHelper.isAppInForeground) {
+                MarkNotificationHelper.pauseForegroundAlarm(this)
+            }
             pushNotificationStateToWeb()
             if (newlyGranted) {
                 pushWebToast("Уведомления об оценках включены")
@@ -166,6 +213,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingHomeworkPick: PendingHomeworkPick? = null
     private val stagedHomeworkDrafts = ConcurrentHashMap<String, StagedHomeworkDraft>()
     private val activeHomeworkUploads = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightDraftIds = ConcurrentHashMap.newKeySet<String>()
+    private val pendingDiscardDraftIds = ConcurrentHashMap.newKeySet<String>()
 
     private val authLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -478,11 +527,38 @@ class MainActivity : AppCompatActivity() {
         pushQuotedJsonCallback("__eposHomeworkUploadProgress", json)
     }
 
+    private fun jsQuote(s: String): String =
+        JSONObject.quote(s)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+
+    private fun refreshNotifRationaleCache() {
+        cachedShouldShowNotifRationale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        } else {
+            false
+        }
+    }
+
+    private fun syncLauncherIconIfNeeded(style: String, force: Boolean = false) {
+        val normalized = MarkNotificationHelper.normalizeStyle(style)
+        if (!force && lastSyncedLauncherStyle == normalized) return
+        if (force) {
+            MarkNotificationHelper.switchLauncherIcon(this, normalized)
+        } else {
+            MarkNotificationHelper.ensureValidLauncherIcon(this)
+        }
+        lastSyncedLauncherStyle = normalized
+    }
+
     private fun pushWebToast(msg: String) {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
-        val quoted = JSONObject.quote(msg)
+        val quoted = jsQuote(msg)
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript("window.__eposToast && window.__eposToast($quoted);", null)
             }
         }
@@ -490,9 +566,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun pushUpdateStateToWeb(json: String) {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
-        val js = "window.__eposApplyUpdateState && window.__eposApplyUpdateState(" + JSONObject.quote(json) + ");"
+        val js = "window.__eposApplyUpdateState && window.__eposApplyUpdateState(${jsQuote(json)});"
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
         }
@@ -506,10 +582,7 @@ class MainActivity : AppCompatActivity() {
             true
         } else {
             val askedBefore = RustCore.getStringPref(this, "notifPermRequestedV2", "") == "true"
-            !askedBefore || ActivityCompat.shouldShowRequestPermissionRationale(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            )
+            !askedBefore || cachedShouldShowNotifRationale
         }
         val needsSettings = !systemGranted && !canRequestDialog
         val bgState = MarkNotificationHelper.getBackgroundPollState(this)
@@ -528,12 +601,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun pushNotificationStateToWeb() {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
-        val quoted = JSONObject.quote(buildNotificationStateJson())
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
+        val quoted = jsQuote(buildNotificationStateJson())
         val js = "window.__eposApplyNotificationState && window.__eposApplyNotificationState($quoted);"
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
         }
@@ -564,18 +635,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachOtaListeners() {
-        otaManager.setStateListener { json -> pushUpdateStateToWeb(json) }
-        otaManager.setHotUiAppliedListener {
-            runOnUiThread {
-                triggerLiveHotUiReload()
-            }
-        }
+        otaManager.setStateListener(otaStateListener)
+        otaManager.setHotUiAppliedListener(otaReloadListener)
     }
 
     private fun triggerLiveHotUiReload() {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
         webAppReadyReceived = false
         liveHotUiReloadPending = true
+        lastSafeAreaPushSig = ""
+        CrashReporter.updateCachedMetadata(hotUiVersion = otaManager.getActiveHotUiVersion())
         webView.clearCache(false)
         armHotUiWatchdog()
         webView.loadUrl("https://app.epos.local/index.html")
@@ -583,12 +652,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun pushQuotedJsonCallback(callbackName: String, json: String) {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
-        val quoted = JSONObject.quote(json)
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
+        val quoted = jsQuote(json)
         val js = "window.$callbackName && window.$callbackName($quoted);"
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
         }
@@ -604,6 +671,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildNotificationTargetJson(intent: Intent?): String? {
         if (intent == null) return null
+        if (intent.component?.className != MainActivity::class.java.name) return null
         val isMarkAction = intent.action == MarkNotificationHelper.ACTION_OPEN_MARK_LESSON
         val hasExtras = intent.hasExtra(MarkNotificationHelper.EXTRA_NOTIF_OPEN_TAB) ||
             intent.hasExtra(MarkNotificationHelper.EXTRA_NOTIF_DATE) ||
@@ -611,12 +679,15 @@ class MainActivity : AppCompatActivity() {
             intent.hasExtra(MarkNotificationHelper.EXTRA_NOTIF_LESSON_ID)
         if (!isMarkAction && !hasExtras) return null
 
-        val tab = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_OPEN_TAB).orEmpty().ifBlank { "diary" }
-        val dateIso = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_DATE).orEmpty()
-        val scheduleId = intent.getLongExtra(MarkNotificationHelper.EXTRA_NOTIF_SCHEDULE_ID, 0L)
-        val lessonId = intent.getLongExtra(MarkNotificationHelper.EXTRA_NOTIF_LESSON_ID, 0L)
-        val subject = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_SUBJECT).orEmpty()
-        val mark = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_MARK).orEmpty()
+        val rawTab = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_OPEN_TAB)
+            .orEmpty().trim().lowercase(Locale.ROOT)
+        val tab = if (rawTab in ALLOWED_NOTIF_TABS) rawTab else "diary"
+        val rawDate = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_DATE).orEmpty().trim()
+        val dateIso = if (ISO_DATE_EXACT_RE.matches(rawDate)) rawDate else ""
+        val scheduleId = intent.getLongExtra(MarkNotificationHelper.EXTRA_NOTIF_SCHEDULE_ID, 0L).coerceAtLeast(0L)
+        val lessonId = intent.getLongExtra(MarkNotificationHelper.EXTRA_NOTIF_LESSON_ID, 0L).coerceAtLeast(0L)
+        val subject = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_SUBJECT).orEmpty().take(160)
+        val mark = intent.getStringExtra(MarkNotificationHelper.EXTRA_NOTIF_MARK).orEmpty().take(32)
 
         return JSONObject().apply {
             put("tab", tab)
@@ -631,12 +702,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun pushNotificationTargetToWeb(json: String) {
         if (!::webView.isInitialized || isFinishing || isDestroyed) return
-        val quoted = JSONObject.quote(json)
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
+        val quoted = jsQuote(json)
         val js = "window.__eposOpenMarkNotification && window.__eposOpenMarkNotification($quoted);"
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
         }
@@ -814,6 +883,7 @@ class MainActivity : AppCompatActivity() {
         otaManager = OtaUpdateManager.getInstance(applicationContext)
         attachOtaListeners()
         wasSystemNotifGranted = MarkNotificationHelper.hasPostPermission(this)
+        refreshNotifRationaleCache()
         captureNotificationIntent(intent)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -847,7 +917,7 @@ class MainActivity : AppCompatActivity() {
         if (savedStyle != rawSavedStyle) {
             RustCore.setStringPref(this, "uiStyle", savedStyle)
         }
-        MarkNotificationHelper.ensureValidLauncherIcon(this)
+        syncLauncherIconIfNeeded(savedStyle, force = false)
         MarkNotificationHelper.applyTaskDescription(this, savedStyle)
         val savedThemeMode = RustCore.getStringPref(this, "themeMode", "auto")
         val savedIsDark = when (savedStyle) {
@@ -861,10 +931,13 @@ class MainActivity : AppCompatActivity() {
             else -> savedPxBg
         }
         applySystemBars(savedStyle, "diary")
-        MarkNotificationHelper.scheduleBackgroundCheck(this)
 
         // Prepare Hot-UI OTA boot before WebView opens index.html
         val usingHotUi = otaManager.prepareWebBoot()
+        CrashReporter.updateCachedMetadata(
+            uiStyle = savedStyle,
+            hotUiVersion = otaManager.getActiveHotUiVersion(),
+        )
 
         webView = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -901,6 +974,7 @@ class MainActivity : AppCompatActivity() {
                     if (url.scheme.equals("https", ignoreCase = true)) {
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, url).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
                         }
@@ -922,6 +996,7 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    lastSafeAreaPushSig = ""
                     pushSafeAreaToWeb()
                 }
             }
@@ -931,10 +1006,13 @@ class MainActivity : AppCompatActivity() {
         val splashCfg = SplashOverlayView.RemoteSplashConfig.load(otaManager)
         activeSplashConfig = splashCfg
         splashCreatedAtUptimeMs = SystemClock.uptimeMillis()
-        val splash = SplashOverlayView(this, splashCfg, otaManager)
+        val willUseWebSplash = canMountRemoteWebSplash(splashCfg)
+        val splash = SplashOverlayView(this, splashCfg, otaManager, skipNativeRendering = willUseWebSplash)
         splashOverlay = splash
         rootContainer.addView(splash)
-        maybeMountRemoteWebSplash(splashCfg)
+        if (willUseWebSplash) {
+            maybeMountRemoteWebSplash(splashCfg)
+        }
         applySplashSystemBars(splashCfg.bgColor)
         setContentView(rootContainer)
 
@@ -946,11 +1024,21 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl("https://app.epos.local/index.html")
 
+        // Start initial network sync early on IO while splash is showing; result is buffered until splash clears
+        initialSyncTriggered = true
+        triggerRefreshForCurrentWeek(forceFull = true, includeProgress = true, includeSecondary = true)
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isFinishing || isDestroyed || !::webView.isInitialized) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    return
+                }
                 webView.evaluateJavascript(
                     "(function(){ return window.__eposHandleBack ? !!window.__eposHandleBack() : false; })();"
                 ) { res ->
+                    if (isFinishing || isDestroyed) return@evaluateJavascript
                     if (res != "true") {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -961,6 +1049,17 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!isFinishing && !isDestroyed && splashOverlay == null && splashWebView == null) {
+            val activeStyle = MarkNotificationHelper.normalizeStyle(
+                RustCore.getStringPref(this, "uiStyle", "pixel")
+            )
+            lastAppliedBarSignature = ""
+            applySystemBars(activeStyle, "diary")
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -969,14 +1068,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         MarkNotificationHelper.isAppInForeground = false
+        if (::webView.isInitialized) webView.onPause()
+        splashWebView?.onPause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         MarkNotificationHelper.isAppInForeground = true
+        if (::webView.isInitialized) webView.onResume()
+        splashWebView?.onResume()
+
+        // Ensure a cancelled/interrupted splash fade never leaves a ghost overlay over WebView
+        if (splashDismissed && (splashOverlay != null || splashWebView != null)) {
+            removeSplashViews()
+        }
+
+        refreshNotifRationaleCache()
         val activeStyle = MarkNotificationHelper.normalizeStyle(RustCore.getStringPref(this, "uiStyle", "pixel"))
-        MarkNotificationHelper.ensureValidLauncherIcon(this)
+        syncLauncherIconIfNeeded(activeStyle, force = false)
         MarkNotificationHelper.applyTaskDescription(this, activeStyle)
 
         val nowSystemGranted = MarkNotificationHelper.hasPostPermission(this)
@@ -993,7 +1103,7 @@ class MainActivity : AppCompatActivity() {
             }
             pushNotificationStateToWeb()
         }
-        MarkNotificationHelper.scheduleBackgroundCheck(this)
+        MarkNotificationHelper.pauseForegroundAlarm(this)
 
         if (::otaManager.isInitialized) {
             attachOtaListeners()
@@ -1002,9 +1112,16 @@ class MainActivity : AppCompatActivity() {
 
         if (webAppReadyReceived && RustCore.hasActiveSession(this)) {
             val now = System.currentTimeMillis()
-            if (now - lastLiveFetchAtMs > 1500L) {
+            if (now - lastLiveFetchAtMs >= RESUME_REFRESH_COOLDOWN_MS) {
                 triggerRefreshForCurrentWeek(forceFull = false, includeProgress = true, includeSecondary = true)
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!sessionRedirectInProgress.get() && RustCore.hasActiveSession(this)) {
+            MarkNotificationHelper.scheduleBackgroundCheck(this)
         }
     }
 
@@ -1020,34 +1137,115 @@ class MainActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
         }
     }
 
-    private fun handleSessionExpiredRedirect() {
-        RustCore.clearSession(this@MainActivity)
-        CookieManager.getInstance().removeAllCookies(null)
-        startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            putExtra("session_expired_notice", "Сессия ЭПОС завершилась. Войдите снова.")
-        })
-        finish()
+    private fun performLogoutAndRedirectToLogin(expiredNotice: String?) {
+        if (!sessionRedirectInProgress.compareAndSet(false, true)) return
+        EposApiClient.bumpSessionGeneration()
+        liveFetchSeq.incrementAndGet()
+        MarkNotificationHelper.cancelBackgroundCheck(this)
+        RustCore.clearSession(this)
+        stagedHomeworkDrafts.clear()
+        inFlightDraftIds.clear()
+        pendingDiscardDraftIds.clear()
+        activeHomeworkUploads.clear()
+        runCatching { File(cacheDir, HW_DRAFTS_DIR).deleteRecursively() }
+        runCatching { File(cacheDir, "downloads").deleteRecursively() }
+        runCatching { File(filesDir, "downloads").deleteRecursively() }
+        runCatching { File(filesDir, "pending_crash_report.json").delete() }
+
+        runOnUiThread {
+            activeLiveFetchJob?.cancel()
+            activeLiveFetchJob = null
+            activeQuickMarksJob?.cancel()
+            activeQuickMarksJob = null
+            activeFetchWeekKey = ""
+            activeFetchIncludesProgress = false
+            activeFetchIncludesSecondary = false
+            pendingPreSplashLiveEnvelope = null
+            pendingPreSplashLiveEnvelopeJson = null
+
+            runCatching { WebStorage.getInstance().deleteAllData() }
+            if (::webView.isInitialized) {
+                runCatching {
+                    webView.stopLoading()
+                    webView.clearCache(true)
+                    webView.clearHistory()
+                    webView.clearFormData()
+                }
+            }
+
+            val launchLogin = {
+                if (!isFinishing && !isDestroyed) {
+                    startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        if (!expiredNotice.isNullOrBlank()) {
+                            putExtra("session_expired_notice", expiredNotice)
+                        }
+                    })
+                    finish()
+                }
+            }
+
+            val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+            if (cm != null) {
+                cm.removeAllCookies {
+                    runCatching { cm.flush() }
+                    runOnUiThread { launchLogin() }
+                }
+            } else {
+                launchLogin()
+            }
+        }
     }
 
-    private fun pushLiveEnvelopeToWeb(live: JSONObject) {
-        val envelope = JSONObject().apply {
+    private fun handleSessionExpiredRedirect() {
+        performLogoutAndRedirectToLogin("Сессия ЭПОС завершилась. Войдите снова.")
+    }
+
+    private fun isSplashStillVisible(): Boolean =
+        !splashDismissed || splashOverlay != null || splashWebView != null
+
+    private suspend fun serializeLiveEnvelope(live: JSONObject): String = withContext(Dispatchers.Default) {
+        JSONObject().apply {
             put("authSummary", JSONObject(RustCore.getAuthSummaryJson(this@MainActivity)))
             put("liveData", live)
         }.toString()
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
-        val js = "window.__eposApplyLiveData && window.__eposApplyLiveData($envelope);"
+    }
+
+    private fun pushSerializedEnvelopeToWeb(envelopeJson: String) {
+        if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        val quoted = jsQuote(envelopeJson)
+        val js = "window.__eposApplyLiveData && window.__eposApplyLiveData(JSON.parse($quoted));"
         webView.post {
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
                 webView.evaluateJavascript(js, null)
             }
+        }
+    }
+
+    private fun pushLiveEnvelopeToWeb(live: JSONObject) {
+        if (!::webView.isInitialized || isFinishing || isDestroyed) return
+        scope.launch {
+            val envelopeJson = serializeLiveEnvelope(live)
+            pushSerializedEnvelopeToWeb(envelopeJson)
+        }
+    }
+
+    private fun flushPendingPreSplashEnvelopeIfReady() {
+        if (!webAppReadyReceived || isSplashStillVisible()) return
+        val buffered = pendingPreSplashLiveEnvelope ?: return
+        val bufferedJson = pendingPreSplashLiveEnvelopeJson
+        pendingPreSplashLiveEnvelope = null
+        pendingPreSplashLiveEnvelopeJson = null
+        if (!bufferedJson.isNullOrBlank()) {
+            pushSerializedEnvelopeToWeb(bufferedJson)
+        } else {
+            pushLiveEnvelopeToWeb(buffered)
         }
     }
 
@@ -1078,18 +1276,30 @@ class MainActivity : AppCompatActivity() {
         lastKnownWeekFrom = weekFrom
         lastKnownWeekTo = weekTo
         val weekKey = "$weekFrom|$weekTo"
+        val wantProgress = forceFull || includeProgress
+        val wantSecondary = forceFull || includeSecondary
         runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            // Cancel stale in-flight request when switching weeks or escalating to full sync!
+            if (isFinishing || isDestroyed || sessionRedirectInProgress.get()) return@runOnUiThread
+            // Cancel stale in-flight request when switching weeks or escalating to marks/secondary/full sync
             if (activeLiveFetchJob?.isActive == true) {
-                if (activeFetchWeekKey != weekKey || forceFull) {
+                val needsEscalation =
+                    activeFetchWeekKey != weekKey ||
+                        forceFull ||
+                        (wantProgress && !activeFetchIncludesProgress) ||
+                        (wantSecondary && !activeFetchIncludesSecondary)
+                if (needsEscalation) {
                     activeLiveFetchJob?.cancel()
                 } else {
                     return@runOnUiThread
                 }
             }
+            activeQuickMarksJob?.cancel()
+            activeQuickMarksJob = null
+
             val reqSeq = liveFetchSeq.incrementAndGet()
             activeFetchWeekKey = weekKey
+            activeFetchIncludesProgress = wantProgress
+            activeFetchIncludesSecondary = wantSecondary
             activeLiveFetchJob = scope.launch {
                 try {
                     val live = EposApiClient.fetchWeekDataFast(
@@ -1100,19 +1310,28 @@ class MainActivity : AppCompatActivity() {
                         includeProgress = includeProgress,
                         includeSecondary = includeSecondary,
                     )
-                    if (reqSeq != liveFetchSeq.get()) return@launch
+                    if (reqSeq != liveFetchSeq.get() || sessionRedirectInProgress.get()) return@launch
                     lastLiveFetchAtMs = System.currentTimeMillis()
                     if (live.optBoolean("sessionExpired", false)) {
                         handleSessionExpiredRedirect()
                         return@launch
                     }
                     live.put("weekFetchSeq", reqSeq)
-                    pushLiveEnvelopeToWeb(live)
+                    val envelopeJson = serializeLiveEnvelope(live)
+                    if (reqSeq != liveFetchSeq.get() || sessionRedirectInProgress.get()) return@launch
+                    if (isSplashStillVisible() || !webAppReadyReceived) {
+                        pendingPreSplashLiveEnvelope = live
+                        pendingPreSplashLiveEnvelopeJson = envelopeJson
+                    } else {
+                        pushSerializedEnvelopeToWeb(envelopeJson)
+                    }
                 } catch (t: kotlinx.coroutines.CancellationException) {
                     throw t
                 } finally {
                     if (reqSeq == liveFetchSeq.get()) {
                         activeFetchWeekKey = ""
+                        activeFetchIncludesProgress = false
+                        activeFetchIncludesSecondary = false
                     }
                 }
             }
@@ -1121,7 +1340,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun runQuickMarksRefresh() {
         runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (isFinishing || isDestroyed || sessionRedirectInProgress.get()) return@runOnUiThread
             if (activeQuickMarksJob?.isActive == true || activeLiveFetchJob?.isActive == true) return@runOnUiThread
             activeQuickMarksJob = scope.launch {
                 val outcome = EposApiClient.fetchQuickMarksResult(
@@ -1129,6 +1348,7 @@ class MainActivity : AppCompatActivity() {
                     allowNetworkProgressFallback = true,
                     isBackground = false,
                 )
+                if (sessionRedirectInProgress.get()) return@launch
                 if (outcome.sessionExpired) {
                     handleSessionExpiredRedirect()
                     return@launch
@@ -1140,7 +1360,14 @@ class MainActivity : AppCompatActivity() {
                 if (outcome.changed && updated != null) {
                     updated.put("fetchedWeekFrom", lastKnownWeekFrom)
                     updated.put("fetchedWeekTo", lastKnownWeekTo)
-                    pushLiveEnvelopeToWeb(updated)
+                    val envelopeJson = serializeLiveEnvelope(updated)
+                    if (sessionRedirectInProgress.get()) return@launch
+                    if (isSplashStillVisible() || !webAppReadyReceived) {
+                        pendingPreSplashLiveEnvelope = updated
+                        pendingPreSplashLiveEnvelopeJson = envelopeJson
+                    } else {
+                        pushSerializedEnvelopeToWeb(envelopeJson)
+                    }
                 }
             }
         }
@@ -1180,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
             "Cache-Control" to "no-store, no-cache, must-revalidate",
             "Pragma" to "no-cache",
             "Expires" to "0",
+            "Content-Security-Policy" to WEB_ASSET_CSP,
         )
 
         val otaFile = otaManager.resolveActiveHotUiFile(noQuery)
@@ -1247,12 +1475,29 @@ class MainActivity : AppCompatActivity() {
         if (::rootContainer.isInitialized) rootContainer.setBackgroundColor(bgColor)
     }
 
+    inner class EposSplashBridge(private val rawConfigJson: String) {
+        @JavascriptInterface
+        fun dismiss() {
+            runOnUiThread {
+                scheduleSmoothSplashDismiss(respectMinDisplay = false)
+            }
+        }
+
+        @JavascriptInterface
+        fun getConfigJson(): String = rawConfigJson
+    }
+
+    private fun canMountRemoteWebSplash(cfg: SplashOverlayView.RemoteSplashConfig): Boolean {
+        if (cfg.mode != "web") return false
+        val entry = cfg.webEntry.trim().trimStart('/')
+        if (entry.isEmpty() || entry.contains("..") || entry.contains("\\")) return false
+        return otaManager.hasSplashAsset(entry)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun maybeMountRemoteWebSplash(cfg: SplashOverlayView.RemoteSplashConfig) {
-        if (cfg.mode != "web") return
+        if (!canMountRemoteWebSplash(cfg)) return
         val entry = cfg.webEntry.trim().trimStart('/')
-        if (entry.isEmpty() || entry.contains("..") || entry.contains("\\")) return
-        if (!otaManager.hasSplashAsset(entry)) return
         val wv = runCatching {
             WebView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -1266,20 +1511,15 @@ class MainActivity : AppCompatActivity() {
                     domStorageEnabled = false
                     allowFileAccess = false
                     allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
+                    setSupportMultipleWindows(false)
                     cacheMode = WebSettings.LOAD_NO_CACHE
                     mediaPlaybackRequiresUserGesture = false
                 }
-                addJavascriptInterface(object {
-                    @JavascriptInterface
-                    fun dismiss() {
-                        runOnUiThread {
-                            scheduleSmoothSplashDismiss(respectMinDisplay = false)
-                        }
-                    }
-
-                    @JavascriptInterface
-                    fun getConfigJson(): String = cfg.rawJson
-                }, "EposSplash")
+                addJavascriptInterface(EposSplashBridge(cfg.rawJson), "EposSplash")
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val u = request?.url ?: return true
@@ -1309,6 +1549,8 @@ class MainActivity : AppCompatActivity() {
             postSplashRunnable = null
             if (postSplashStartupDone || isFinishing || isDestroyed) return@Runnable
             postSplashStartupDone = true
+
+            flushPendingPreSplashEnvelopeIfReady()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !MarkNotificationHelper.hasPostPermission(this@MainActivity) &&
@@ -1372,29 +1614,50 @@ class MainActivity : AppCompatActivity() {
         rootContainer.postDelayed(r, waitMs)
     }
 
+    private fun cancelSplashSafetyTimeout() {
+        splashSafetyTimeoutRunnable?.let {
+            if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it)
+        }
+        splashSafetyTimeoutRunnable = null
+    }
+
     private fun removeSplashViews() {
+        cancelSplashSafetyTimeout()
         splashFrameWaitActive = false
         splashLayerWarmActive = false
         splashOverlay?.let { ov ->
+            ov.animate().setListener(null)
             ov.animate().cancel()
             ov.stopAnimations()
             ov.releaseHardwareLayer()
             ov.visibility = View.GONE
-            rootContainer.removeView(ov)
+            if (::rootContainer.isInitialized) {
+                rootContainer.removeView(ov)
+            }
         }
         splashOverlay = null
         splashWebView?.let { wv ->
+            wv.animate().setListener(null)
             wv.animate().cancel()
             wv.visibility = View.GONE
-            rootContainer.removeView(wv)
-            runCatching { wv.destroy() }
+            runCatching {
+                wv.stopLoading()
+                wv.removeJavascriptInterface("EposSplash")
+                wv.webViewClient = WebViewClient()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
+            }
         }
         splashWebView = null
         if (!isFinishing && !isDestroyed) {
             val activeStyle = MarkNotificationHelper.normalizeStyle(RustCore.getStringPref(this, "uiStyle", "pixel"))
             lastAppliedBarSignature = ""
             applySystemBars(activeStyle, "diary")
-            schedulePostSplashStartup(delayMs = 200L)
+            if (postSplashStartupDone) {
+                flushPendingPreSplashEnvelopeIfReady()
+            } else {
+                schedulePostSplashStartup(delayMs = 50L)
+            }
         }
     }
 
@@ -1412,6 +1675,17 @@ class MainActivity : AppCompatActivity() {
         }
         schedulePostSplashStartup(delayMs = 1800L)
 
+        val dur = (activeSplashConfig?.exit?.durationMs ?: 620L).coerceAtLeast(560L)
+        cancelSplashSafetyTimeout()
+        val safetyTimeout = Runnable {
+            splashSafetyTimeoutRunnable = null
+            if (!isFinishing && !isDestroyed && (splashOverlay != null || splashWebView != null)) {
+                removeSplashViews()
+            }
+        }
+        splashSafetyTimeoutRunnable = safetyTimeout
+        rootContainer.postDelayed(safetyTimeout, dur + 450L)
+
         // Pre-promote splash view to a cached hardware texture BEFORE alpha drops so weak GPUs
         // never drop the first 150-250ms of the fade rasterizing a full-screen offscreen layer.
         val ov = splashOverlay
@@ -1425,7 +1699,6 @@ class MainActivity : AppCompatActivity() {
                 return@Runnable
             }
             splashLayerWarmActive = false
-            val dur = (activeSplashConfig?.exit?.durationMs ?: 620L).coerceAtLeast(560L)
             val scaleTo = (activeSplashConfig?.exit?.scaleTo ?: 1.028f).coerceIn(1.0f, 1.04f)
             // Gentle ease-in-out curve avoids the 4.5x initial opacity snap of (0.22, 1, 0.36, 1)
             val interp = PathInterpolator(0.36f, 0f, 0.22f, 1f)
@@ -1436,18 +1709,23 @@ class MainActivity : AppCompatActivity() {
                 return@Runnable
             }
             for (v in targets) {
+                val handled = AtomicBoolean(false)
                 v.animate()
                     .alpha(0f)
                     .scaleX(scaleTo)
                     .scaleY(scaleTo)
                     .setDuration(dur)
                     .setInterpolator(interp)
-                    .withEndAction {
-                        pendingEnds--
-                        if (pendingEnds <= 0) {
-                            removeSplashViews()
+                    .setListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (!handled.compareAndSet(false, true)) return
+                            v.animate().setListener(null)
+                            pendingEnds--
+                            if (pendingEnds <= 0) {
+                                removeSplashViews()
+                            }
                         }
-                    }
+                    })
                     .start()
             }
         }
@@ -1489,24 +1767,46 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         cancelWatchdogAndFallback()
+        cancelSplashSafetyTimeout()
         splashDismissRunnable?.let { if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it) }
         splashDismissRunnable = null
         postSplashRunnable?.let { if (::rootContainer.isInitialized) rootContainer.removeCallbacks(it) }
         postSplashRunnable = null
         splashFrameWaitActive = false
         splashLayerWarmActive = false
-        splashOverlay?.animate()?.cancel()
-        splashOverlay?.stopAnimations()
-        splashOverlay?.releaseHardwareLayer()
-        splashWebView?.animate()?.cancel()
-        runCatching { splashWebView?.destroy() }
+        splashOverlay?.let { ov ->
+            ov.animate().setListener(null)
+            ov.animate().cancel()
+            ov.stopAnimations()
+            ov.releaseHardwareLayer()
+            (ov.parent as? ViewGroup)?.removeView(ov)
+        }
+        splashOverlay = null
+        splashWebView?.let { wv ->
+            wv.animate().setListener(null)
+            wv.animate().cancel()
+            runCatching {
+                wv.stopLoading()
+                wv.removeJavascriptInterface("EposSplash")
+                wv.webViewClient = WebViewClient()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
+            }
+        }
         splashWebView = null
         if (::otaManager.isInitialized) {
-            otaManager.setStateListener(null)
-            otaManager.setHotUiAppliedListener(null)
+            otaManager.detachListeners(otaStateListener, otaReloadListener)
         }
         scope.cancel()
-        if (::webView.isInitialized) webView.destroy()
+        if (::webView.isInitialized) {
+            runCatching {
+                webView.stopLoading()
+                webView.removeJavascriptInterface("EposNative")
+                webView.webViewClient = WebViewClient()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }
+        }
         super.onDestroy()
     }
 
@@ -1525,9 +1825,9 @@ class MainActivity : AppCompatActivity() {
         fun saveStyle(style: String) {
             val normalized = MarkNotificationHelper.normalizeStyle(style)
             RustCore.setStringPref(this@MainActivity, "uiStyle", normalized)
+            CrashReporter.updateCachedMetadata(uiStyle = normalized)
             runOnUiThread {
-                MarkNotificationHelper.switchLauncherIcon(this@MainActivity, normalized)
-                MarkNotificationHelper.ensureValidLauncherIcon(this@MainActivity)
+                syncLauncherIconIfNeeded(normalized, force = true)
                 MarkNotificationHelper.applyTaskDescription(this@MainActivity, normalized)
             }
         }
@@ -1607,6 +1907,9 @@ class MainActivity : AppCompatActivity() {
                 requestNotificationPermission()
             } else {
                 MarkNotificationHelper.setEnabled(this@MainActivity, enabled)
+                if (enabled && MarkNotificationHelper.isAppInForeground) {
+                    MarkNotificationHelper.pauseForegroundAlarm(this@MainActivity)
+                }
                 pushNotificationStateToWeb()
             }
         }
@@ -1661,17 +1964,18 @@ class MainActivity : AppCompatActivity() {
                 webAppReadyReceived = true
                 cancelWatchdogAndFallback()
                 otaManager.notifyWebAppReady()
+                CrashReporter.updateCachedMetadata(hotUiVersion = otaManager.getActiveHotUiVersion())
 
-                if (isLiveHotUiReload && RustCore.hasCachedLiveData(this@MainActivity)) {
-                    val cachedEnvelope = RustCore.getLiveDashboardJson(this@MainActivity)
-                        .replace("\u2028", "\\u2028")
-                        .replace("\u2029", "\\u2029")
-                    webView.evaluateJavascript(
-                        "window.__eposApplyLiveData && window.__eposApplyLiveData($cachedEnvelope);",
-                        null,
-                    )
+                if (isLiveHotUiReload) {
+                    scope.launch(Dispatchers.Default) {
+                        if (RustCore.hasCachedLiveData(this@MainActivity)) {
+                            val cachedEnvelope = RustCore.getLiveDashboardJson(this@MainActivity)
+                            pushSerializedEnvelopeToWeb(cachedEnvelope)
+                        }
+                    }
                 }
                 scheduleSmoothSplashDismiss(respectMinDisplay = !isLiveHotUiReload)
+                flushPendingPreSplashEnvelopeIfReady()
                 pushUpdateStateToWeb(otaManager.getUpdateStateJson())
 
                 val pendingTarget = consumePendingNotificationTargetInternal()
@@ -1846,16 +2150,35 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun selectStudentProfile(studentId: Long, weekFrom: String, weekTo: String) {
+            EposApiClient.bumpSessionGeneration()
+            liveFetchSeq.incrementAndGet()
             EposApiClient.clearMemoryCaches()
             RustCore.writeWeeksCache(this@MainActivity, "{}")
+            RustCore.clearLiveCache(this@MainActivity)
             RustCore.setStringPref(this@MainActivity, "selectedStudentId", studentId.toString())
+            runOnUiThread {
+                activeLiveFetchJob?.cancel()
+                activeLiveFetchJob = null
+                activeQuickMarksJob?.cancel()
+                activeQuickMarksJob = null
+                activeFetchWeekKey = ""
+                activeFetchIncludesProgress = false
+                activeFetchIncludesSecondary = false
+                pendingPreSplashLiveEnvelope = null
+                pendingPreSplashLiveEnvelopeJson = null
+            }
             fetchAndPushLiveData(weekFrom, weekTo, forceFull = true, includeProgress = true, includeSecondary = true)
         }
 
         @JavascriptInterface
         fun setHomeworkReady(studentHwId: Long, ready: Boolean, weekFrom: String, weekTo: String) {
             scope.launch {
-                EposApiClient.setHomeworkReady(this@MainActivity, studentHwId, ready)
+                val ok = runCatching {
+                    EposApiClient.setHomeworkReady(this@MainActivity, studentHwId, ready)
+                }.getOrDefault(false)
+                if (!ok) {
+                    pushWebToast("Не удалось обновить статус задания")
+                }
                 fetchAndPushLiveData(weekFrom, weekTo)
             }
         }
@@ -1863,8 +2186,10 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun postHomeworkComment(homeworkEntryId: Long, comment: String, weekFrom: String, weekTo: String) {
             scope.launch {
-                val (ok, msg) = EposApiClient.postHomeworkComment(this@MainActivity, homeworkEntryId, comment)
-                pushWebToast(msg)
+                val (ok, msg) = runCatching {
+                    EposApiClient.postHomeworkComment(this@MainActivity, homeworkEntryId, comment)
+                }.getOrElse { false to "Не удалось отправить комментарий" }
+                pushWebToast(msg.ifBlank { if (ok) "Комментарий добавлен" else "Не удалось отправить комментарий" })
                 if (ok) {
                     fetchAndPushLiveData(weekFrom, weekTo)
                 }
@@ -1945,9 +2270,17 @@ class MainActivity : AppCompatActivity() {
         fun discardHomeworkDraft(draftId: String?) {
             val rawId = draftId?.trim().orEmpty()
             if (rawId.isBlank()) return
+            if (inFlightDraftIds.contains(rawId)) {
+                pendingDiscardDraftIds.add(rawId)
+                return
+            }
             val removed = stagedHomeworkDrafts.remove(rawId)
             val safeId = sanitizeDraftIdForFile(rawId)
             scope.launch(Dispatchers.IO) {
+                if (inFlightDraftIds.contains(rawId)) {
+                    pendingDiscardDraftIds.add(rawId)
+                    return@launch
+                }
                 runCatching { removed?.file?.delete() }
                 if (safeId.isNotBlank()) {
                     val fileOnDisk = File(File(cacheDir, HW_DRAFTS_DIR), "$safeId.bin")
@@ -1978,9 +2311,6 @@ class MainActivity : AppCompatActivity() {
                     else -> "draft:${System.currentTimeMillis()}"
                 }
             }
-            if (!activeHomeworkUploads.add(cleanTargetKey)) {
-                return
-            }
 
             val existingIds = parsePositiveIntIdsJson(existingIdsJson)
             val draftIds = parseDraftIdsJson(draftIdsJson)
@@ -1989,12 +2319,22 @@ class MainActivity : AppCompatActivity() {
             val cleanWeekTo = weekTo?.trim().orEmpty()
 
             scope.launch {
+                if (!activeHomeworkUploads.add(cleanTargetKey)) {
+                    return@launch
+                }
+                val markedInFlight = mutableListOf<String>()
                 try {
                     if (draftIds.isEmpty()) {
                         val msg = "Выберите хотя бы один файл для отправки"
                         pushHomeworkUploadProgressToWeb(cleanTargetKey, "error", 0, 0, "", msg)
                         pushWebToast(msg)
                         return@launch
+                    }
+
+                    for (id in draftIds) {
+                        if (inFlightDraftIds.add(id)) {
+                            markedInFlight.add(id)
+                        }
                     }
 
                     val (resolvedDrafts, missingName) = withContext(Dispatchers.IO) {
@@ -2068,6 +2408,7 @@ class MainActivity : AppCompatActivity() {
                         withContext(Dispatchers.IO) {
                             for ((draftId, draftFile) in resolvedDrafts) {
                                 stagedHomeworkDrafts.remove(draftId)
+                                pendingDiscardDraftIds.remove(draftId)
                                 runCatching { draftFile.file.delete() }
                             }
                         }
@@ -2097,7 +2438,26 @@ class MainActivity : AppCompatActivity() {
                         pushWebToast(msg)
                     }
                 } finally {
+                    val deferredToDelete = mutableListOf<Pair<String, File?>>()
+                    for (id in markedInFlight) {
+                        inFlightDraftIds.remove(id)
+                        if (pendingDiscardDraftIds.remove(id)) {
+                            deferredToDelete.add(id to stagedHomeworkDrafts.remove(id)?.file)
+                        }
+                    }
                     activeHomeworkUploads.remove(cleanTargetKey)
+                    if (deferredToDelete.isNotEmpty()) {
+                        scope.launch(Dispatchers.IO) {
+                            for ((id, file) in deferredToDelete) {
+                                runCatching { file?.delete() }
+                                val safeId = sanitizeDraftIdForFile(id)
+                                if (safeId.isNotBlank()) {
+                                    val fileOnDisk = File(File(cacheDir, HW_DRAFTS_DIR), "$safeId.bin")
+                                    if (fileOnDisk.isFile) runCatching { fileOnDisk.delete() }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2120,15 +2480,24 @@ class MainActivity : AppCompatActivity() {
                     pushWebToast(res.message.ifBlank { "Не удалось скачать файл" })
                     return@launch
                 }
-                pushWebToast("Файл сохранён в Загрузки/EPOS")
-                openDownloadedLocalFile(res.localFile, res.mimeType, res.fileName)
+                if (res.savedToPublic) {
+                    pushWebToast("Файл сохранён в Загрузки/EPOS")
+                } else {
+                    pushWebToast("Файл загружен: «${res.fileName.ifBlank { displayTarget }}»")
+                }
+                openDownloadedLocalFile(res.localFile, res.mimeType, res.fileName, res.savedToPublic)
             }
         }
 
         @JavascriptInterface
         fun signAwareJournal(weekFrom: String, weekTo: String, studentId: Long) {
             scope.launch {
-                EposApiClient.postAwareJournal(this@MainActivity, weekFrom, weekTo, studentId)
+                val ok = runCatching {
+                    EposApiClient.postAwareJournal(this@MainActivity, weekFrom, weekTo, studentId)
+                }.getOrDefault(false)
+                if (!ok) {
+                    pushWebToast("Не удалось подписать дневник")
+                }
                 fetchAndPushLiveData(weekFrom, weekTo)
             }
         }
@@ -2136,16 +2505,30 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun createAbsenceNotification(dateIso: String, studentId: Long, reasonId: Int, description: String, weekFrom: String, weekTo: String) {
             scope.launch {
-                EposApiClient.createAbsenceNotification(this@MainActivity, dateIso, studentId, reasonId, description)
-                fetchAndPushLiveData(weekFrom, weekTo)
+                val ok = runCatching {
+                    EposApiClient.createAbsenceNotification(this@MainActivity, dateIso, studentId, reasonId, description)
+                }.getOrDefault(false)
+                if (ok) {
+                    EposApiClient.resetSecondaryFetchCooldown()
+                    fetchAndPushLiveData(weekFrom, weekTo, includeSecondary = true)
+                } else {
+                    pushWebToast("Не удалось отправить уведомление об отсутствии")
+                }
             }
         }
 
         @JavascriptInterface
         fun deleteAbsenceNotification(notifId: Long, weekFrom: String, weekTo: String) {
             scope.launch {
-                EposApiClient.deleteAbsenceNotification(this@MainActivity, notifId)
-                fetchAndPushLiveData(weekFrom, weekTo)
+                val ok = runCatching {
+                    EposApiClient.deleteAbsenceNotification(this@MainActivity, notifId)
+                }.getOrDefault(false)
+                if (ok) {
+                    EposApiClient.resetSecondaryFetchCooldown()
+                    fetchAndPushLiveData(weekFrom, weekTo, includeSecondary = true)
+                } else {
+                    pushWebToast("Не удалось удалить уведомление об отсутствии")
+                }
             }
         }
 
@@ -2162,8 +2545,19 @@ class MainActivity : AppCompatActivity() {
             } else {
                 raw
             }
+            val parsed = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return
+            val scheme = parsed.scheme?.lowercase(Locale.ROOT).orEmpty()
+            if (scheme !in setOf("https", "mailto", "tel")) return
             runOnUiThread {
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                        if (scheme == "https") {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
+                    }
+                    startActivity(intent)
+                }
             }
         }
 
@@ -2185,7 +2579,22 @@ class MainActivity : AppCompatActivity() {
             return fileExts.any { pathLower.endsWith(it) }
         }
 
-        private fun openDownloadedLocalFile(localFile: File, mimeType: String, displayName: String) {
+        private fun openDownloadedLocalFile(
+            localFile: File,
+            mimeType: String,
+            displayName: String,
+            savedToPublic: Boolean,
+        ) {
+            val cleanMime = mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
+            val lowerFile = localFile.name.lowercase(Locale.ROOT)
+            val lowerDisplay = displayName.trim().lowercase(Locale.ROOT)
+            if (cleanMime == "application/vnd.android.package-archive" ||
+                lowerFile.endsWith(".apk") ||
+                lowerDisplay.endsWith(".apk")
+            ) {
+                pushWebToast("Установка APK из вложений заблокирована из соображений безопасности")
+                return
+            }
             runCatching {
                 val uri = FileProvider.getUriForFile(
                     this@MainActivity,
@@ -2198,7 +2607,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivity(viewIntent)
             }.onFailure {
-                pushWebToast("Файл сохранён в Загрузки/EPOS (нет приложения для открытия «${displayName.ifBlank { localFile.name }}»)")
+                val shownName = displayName.ifBlank { localFile.name }
+                val msg = if (savedToPublic) {
+                    "Файл сохранён в Загрузки/EPOS (нет приложения для открытия «$shownName»)"
+                } else {
+                    "Нет приложения для открытия «$shownName»"
+                }
+                pushWebToast(msg)
             }
         }
 
@@ -2211,15 +2626,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun logout() {
-            RustCore.clearSession(this@MainActivity)
-            runOnUiThread {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
-                startActivity(Intent(this@MainActivity, LoginActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                })
-                finish()
-            }
+            performLogoutAndRedirectToLogin(expiredNotice = null)
         }
 
         @JavascriptInterface
@@ -2238,22 +2645,9 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getSafeAreaJson(): String {
-            var topDp = safeTopDp
-            var bottomDp = safeBottomDp
-            if (topDp == 0 && bottomDp == 0) {
-                val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
-                if (rootInsets != null) {
-                    val bars = rootInsets.getInsets(
-                        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-                    )
-                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                    topDp = (bars.top / density + 0.5f).toInt()
-                    bottomDp = (bars.bottom / density + 0.5f).toInt()
-                }
-            }
             return JSONObject().apply {
-                put("top", topDp)
-                put("bottom", bottomDp)
+                put("top", safeTopDp)
+                put("bottom", safeBottomDp)
             }.toString()
         }
 

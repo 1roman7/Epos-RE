@@ -6,24 +6,32 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -33,6 +41,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class AuthOutcome(
     val success: Boolean,
@@ -46,6 +56,7 @@ data class AttachmentDownloadResult(
     val fileName: String,
     val mimeType: String,
     val message: String,
+    val savedToPublic: Boolean = true,
 )
 
 data class HomeworkDraftFile(
@@ -66,7 +77,11 @@ object EposApiClient {
     private const val DICT_TTL_MS = 30L * 60L * 1000L
     private const val SECONDARY_TTL_MS = 60L * 1000L
     private const val PROGRESS_TTL_MS = 45L * 1000L
+    private const val BACKGROUND_PROGRESS_COOLDOWN_MS = 15L * 60L * 1000L
     private const val MAX_CACHED_WEEKS = 16
+    private const val MAX_ATTACHMENT_DOWNLOAD_BYTES = 50L * 1024L * 1024L
+    private const val DOWNLOAD_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_DOWNLOAD_REDIRECTS = 5
     const val EDU_EPOS_BASE = "https://edu-epos.permkrai.ru"
     const val EPOS_REST_AUTHENTICATE_URL = "https://epos.permkrai.ru/rest/authenticate"
     const val UCHEBNIK_BASE = "https://uchebnik-epos.permkrai.ru"
@@ -78,7 +93,7 @@ object EposApiClient {
     fun buildEsiaOAuthUrl(deviceKey: String): String =
         "$EDU_EPOS_BASE/authenticate/oauth?app=phone&mode=epos&sub_provider=esia&device_key=$deviceKey"
 
-    private val client: OkHttpClient by lazy {
+    val sharedHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -87,16 +102,28 @@ object EposApiClient {
             .build()
     }
 
+    private val client: OkHttpClient by lazy {
+        sharedHttpClient.newBuilder().build()
+    }
+
     private val quickClient: OkHttpClient by lazy {
-        client.newBuilder()
+        sharedHttpClient.newBuilder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(7, TimeUnit.SECONDS)
             .writeTimeout(7, TimeUnit.SECONDS)
             .build()
     }
 
+    private val downloadNoRedirectClient: OkHttpClient by lazy {
+        sharedHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     private val refreshMutex = Mutex()
     private val cacheMutex = Mutex()
+    private val sessionGen = AtomicLong(0L)
     @Volatile
     private var lastRefreshSuccessAtMs: Long = 0L
     @Volatile
@@ -108,14 +135,62 @@ object EposApiClient {
     @Volatile
     private var lastProgressFetchAtMs: Long = 0L
     @Volatile
+    private var lastBackgroundProgressAttemptAtMs: Long = 0L
+    @Volatile
     private var cachedMarksYearLoadedForStudentId: Long = 0L
 
+    fun bumpSessionGeneration(): Long = sessionGen.incrementAndGet()
+
+    fun resetSecondaryFetchCooldown() {
+        lastSecondaryFetchAtMs = 0L
+    }
+
     fun clearMemoryCaches() {
+        sessionGen.incrementAndGet()
         cachedDictStudentId = 0L
         lastDictFetchAtMs = 0L
         lastSecondaryFetchAtMs = 0L
         lastProgressFetchAtMs = 0L
+        lastBackgroundProgressAttemptAtMs = 0L
         cachedMarksYearLoadedForStudentId = 0L
+    }
+
+    private inline fun <T> runSuspendCatching(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    private suspend fun Call.awaitResponse(): Response {
+        val delivered = AtomicReference<Response?>(null)
+        val resp = suspendCancellableCoroutine<Response> { cont ->
+            cont.invokeOnCancellation {
+                runCatching { cancel() }
+                runCatching { delivered.getAndSet(null)?.close() }
+            }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    delivered.set(response)
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.success(response))
+                    } else {
+                        runCatching { delivered.getAndSet(null)?.close() }
+                    }
+                }
+            })
+        }
+        delivered.set(null)
+        return resp
     }
 
     private sealed class RefreshResult {
@@ -234,6 +309,7 @@ object EposApiClient {
         context: Context,
         failedCookieSnapshot: String = "",
         failedTokenSnapshot: String = "",
+        httpClient: OkHttpClient = client,
     ): RefreshResult = refreshMutex.withLock {
         val prefs = RustCore.readPrefs(context)
         val curToken = prefs.optString("authToken", "")
@@ -241,10 +317,22 @@ object EposApiClient {
             .ifBlank { prefs.optString("eposCookies", "") }
         val curProfileId = prefs.optLong("eposProfileId", 0L)
         val curUserId = prefs.optLong("userId", 0L)
-        val curCookie = buildCookieHeader(curToken, curProfileId, curRawCookie)
+        val longToken = prefs.optString("longToken", "")
+            .ifBlank { extractCookieValue(curRawCookie, "long_token") }
+        val kcToken = prefs.optString("kcToken", "")
+            .ifBlank { extractCookieValue(curRawCookie, "kc_token") }
+        val curCookie = buildCookieHeader(
+            token = curToken,
+            profileId = curProfileId,
+            rawCookie = curRawCookie,
+            extraLongToken = longToken,
+            extraKcToken = kcToken,
+        )
 
+        val curAuthCookie = extractCookieValue(curCookie, "auth_token")
+        val failedAuthCookie = extractCookieValue(failedCookieSnapshot, "auth_token")
         val snapshotDiffers =
-            (failedCookieSnapshot.isNotBlank() && curCookie.isNotBlank() && curCookie != failedCookieSnapshot) ||
+            (failedAuthCookie.isNotBlank() && curAuthCookie.isNotBlank() && curAuthCookie != failedAuthCookie) ||
                 (failedTokenSnapshot.isNotBlank() && curToken.isNotBlank() && curToken != failedTokenSnapshot)
         val noSnapshotAndRecent =
             failedCookieSnapshot.isBlank() &&
@@ -254,10 +342,6 @@ object EposApiClient {
             return@withLock RefreshResult.Refreshed(curToken, curCookie, curProfileId, curUserId)
         }
 
-        val longToken = prefs.optString("longToken", "")
-            .ifBlank { extractCookieValue(curRawCookie, "long_token") }
-        val kcToken = prefs.optString("kcToken", "")
-            .ifBlank { extractCookieValue(curRawCookie, "kc_token") }
         val mobileToken = prefs.optString("mobileToken", "")
         val deviceKey = prefs.optString("deviceKey", "")
             .ifBlank { RustCore.getOrCreateDeviceKey(context) }
@@ -273,7 +357,7 @@ object EposApiClient {
             .filter { it.isNotBlank() }
             .distinct()
         for (refreshTok in rsaaTokens) {
-            val attempt = runCatching {
+            val attempt = runSuspendCatching {
                 val req = Request.Builder()
                     .url("$EDU_EPOS_BASE/authenticate")
                     .get()
@@ -281,7 +365,7 @@ object EposApiClient {
                     .header("User-Agent", "okhttp/4.12.0")
                     .header("token", refreshTok)
                     .build()
-                client.newCall(req).execute().use { resp ->
+                httpClient.newCall(req).awaitResponse().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     val setCookies = extractSetCookies(resp)
                     Triple(resp.code, body, setCookies)
@@ -360,7 +444,7 @@ object EposApiClient {
             extraKcToken = kcToken,
         )
         if (!sawNetworkError && !sawServerError && (kcToken.isNotBlank() || eomAuthToken.isNotBlank())) {
-            val eomAttempt = runCatching {
+            val eomAttempt = runSuspendCatching {
                 val req = Request.Builder()
                     .url("$EDU_EPOS_BASE/authenticate/loginEom")
                     .get()
@@ -374,7 +458,7 @@ object EposApiClient {
                         if (kcToken.isNotBlank()) header("Kc-Token", kcToken)
                     }
                     .build()
-                client.newCall(req).execute().use { resp ->
+                httpClient.newCall(req).awaitResponse().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     val setCookies = extractSetCookies(resp)
                     Triple(resp.code, body, setCookies)
@@ -449,20 +533,21 @@ object EposApiClient {
         token: String,
         studentCookieOverride: Long = 0L,
         authRejectedFlag: AtomicBoolean? = null,
-        block: (activeCookie: String, activeToken: String) -> Pair<Int, String>,
+        httpClient: OkHttpClient = client,
+        block: suspend (activeCookie: String, activeToken: String) -> Pair<Int, String>,
     ): Triple<Int, String, Pair<String, String>> {
-        val first = runCatching { block(cookie, token) }.getOrElse { 0 to "" }
+        val first = runSuspendCatching { block(cookie, token) }.getOrElse { 0 to "" }
         if (first.first != 401 && first.first != 403) {
             return Triple(first.first, first.second, cookie to token)
         }
-        return when (val rr = refreshSessionInternal(context, cookie, token)) {
+        return when (val rr = refreshSessionInternal(context, cookie, token, httpClient = httpClient)) {
             is RefreshResult.Refreshed -> {
                 val refreshedCookie = if (studentCookieOverride > 0L) {
                     withCookieProfileId(rr.cookie, studentCookieOverride)
                 } else {
                     rr.cookie
                 }
-                val retry = runCatching { block(refreshedCookie, rr.token) }.getOrElse { 0 to "" }
+                val retry = runSuspendCatching { block(refreshedCookie, rr.token) }.getOrElse { 0 to "" }
                 Triple(retry.first, retry.second, refreshedCookie to rr.token)
             }
             is RefreshResult.AuthRejected -> {
@@ -527,7 +612,7 @@ object EposApiClient {
             activeCookie = step1.third.first
             activeToken = step1.third.second
         } else {
-            val raw = runCatching {
+            val raw = runSuspendCatching {
                 getJsonString("$EDU_EPOS_BASE/core/api/profiles$coreQuery", activeCookie, activeToken)
             }.getOrDefault(0 to "")
             cCode = raw.first
@@ -544,7 +629,7 @@ object EposApiClient {
                 activeToken = r.third.second
                 r.first to r.second
             } else {
-                runCatching {
+                runSuspendCatching {
                     getJsonString("$EDU_EPOS_BASE/core/api/profiles/$profileIdHint", activeCookie, activeToken)
                 }.getOrDefault(0 to "")
             }
@@ -601,7 +686,7 @@ object EposApiClient {
                 activeCookie = step2.third.first
                 activeToken = step2.third.second
             } else {
-                val raw = runCatching {
+                val raw = runSuspendCatching {
                     getJsonString("$EDU_EPOS_BASE/acl/api/users?ids=$aclIdToQuery", activeCookie, activeToken)
                 }.getOrDefault(0 to "")
                 aCode = raw.first
@@ -712,7 +797,7 @@ object EposApiClient {
         )
 
         if (token.isNotBlank() || mobileToken.isNotBlank() || kcToken.isNotBlank()) {
-            runCatching {
+            runSuspendCatching {
                 val eomAuthHdr = token.ifBlank { mobileToken }.ifBlank { kcToken }
                 val req = Request.Builder()
                     .url("$EDU_EPOS_BASE/authenticate/loginEom")
@@ -726,7 +811,7 @@ object EposApiClient {
                         if (kcToken.isNotBlank()) header("Kc-Token", kcToken)
                     }
                     .build()
-                client.newCall(req).execute().use { r ->
+                client.newCall(req).awaitResponse().use { r ->
                     val bodyStr = r.body?.string().orEmpty()
                     val setCookies = extractSetCookies(r)
                     val eomJson = runCatching { JSONObject(bodyStr) }.getOrNull()
@@ -822,7 +907,7 @@ object EposApiClient {
                     .header("User-Agent", "mobile")
                     .build()
 
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     val setCookies = extractSetCookies(resp)
                     if (!resp.isSuccessful) {
@@ -850,6 +935,8 @@ object EposApiClient {
                         authMethod = "password",
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 AuthOutcome(false, "Не удалось соединиться с сервером ЭПОС: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
@@ -876,7 +963,7 @@ object EposApiClient {
                     .header("token", code)
                     .build()
 
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     val setCookies = extractSetCookies(resp)
                     if (!resp.isSuccessful) {
@@ -942,6 +1029,8 @@ object EposApiClient {
                     )
                     return@withContext AuthOutcome(true, "Вход выполнен: $label", label)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 AuthOutcome(false, "Ошибка сети при обмене токена ЕСИА: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
@@ -959,7 +1048,7 @@ object EposApiClient {
                     .apply { if (webCookies.isNotBlank()) header("Cookie", webCookies) }
                     .build()
 
-                client.newCall(req).execute().use { resp ->
+                client.newCall(req).awaitResponse().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     val setCookies = extractSetCookies(resp)
                     val combinedCookies = listOf(webCookies, setCookies).filter { it.isNotBlank() }.joinToString("; ")
@@ -975,6 +1064,8 @@ object EposApiClient {
                     }
                     return@withContext AuthOutcome(false, "Не удалось завершить вход через permkrai.ru (HTTP ${resp.code})")
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 AuthOutcome(false, "Ошибка сети при входе через permkrai.ru: ${t.localizedMessage ?: t.javaClass.simpleName}")
             }
@@ -1027,7 +1118,7 @@ object EposApiClient {
             AuthOutcome(true, "Вход выполнен: $label", label)
         }
 
-    private fun getJsonString(
+    private suspend fun getJsonString(
         url: String,
         cookie: String,
         _authToken: String = "",
@@ -1045,7 +1136,7 @@ object EposApiClient {
                 if (cookie.isNotBlank()) header("cookie", cookie)
             }
             .build()
-        return httpClient.newCall(req).execute().use { resp ->
+        return httpClient.newCall(req).awaitResponse().use { resp ->
             resp.code to resp.body?.string().orEmpty()
         }
     }
@@ -1097,7 +1188,7 @@ object EposApiClient {
         }
     }
 
-    private fun postJsonString(url: String, jsonBody: String, cookie: String, _authToken: String = ""): Pair<Int, String> {
+    private suspend fun postJsonString(url: String, jsonBody: String, cookie: String, _authToken: String = ""): Pair<Int, String> {
         val req = Request.Builder()
             .url(url)
             .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1107,12 +1198,12 @@ object EposApiClient {
                 if (cookie.isNotBlank()) header("cookie", cookie)
             }
             .build()
-        return client.newCall(req).execute().use { resp ->
+        return client.newCall(req).awaitResponse().use { resp ->
             resp.code to resp.body?.string().orEmpty()
         }
     }
 
-    private fun putJsonString(url: String, jsonBody: String, cookie: String, _authToken: String = ""): Pair<Int, String> {
+    private suspend fun putJsonString(url: String, jsonBody: String, cookie: String, _authToken: String = ""): Pair<Int, String> {
         val req = Request.Builder()
             .url(url)
             .put(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -1122,12 +1213,12 @@ object EposApiClient {
                 if (cookie.isNotBlank()) header("cookie", cookie)
             }
             .build()
-        return client.newCall(req).execute().use { resp ->
+        return client.newCall(req).awaitResponse().use { resp ->
             resp.code to resp.body?.string().orEmpty()
         }
     }
 
-    private fun deleteRequest(url: String, cookie: String, _authToken: String = ""): Int {
+    private suspend fun deleteRequest(url: String, cookie: String, _authToken: String = ""): Int {
         val req = Request.Builder()
             .url(url)
             .delete()
@@ -1137,7 +1228,7 @@ object EposApiClient {
                 if (cookie.isNotBlank()) header("cookie", cookie)
             }
             .build()
-        return client.newCall(req).execute().use { it.code }
+        return client.newCall(req).awaitResponse().use { it.code }
     }
 
     private fun extractCookieValue(cookie: String, key: String): String {
@@ -1168,34 +1259,42 @@ object EposApiClient {
         existingFallback: JSONArray?,
         fallbackPrefix: String = "item",
     ): Pair<JSONArray, Boolean> {
-        val map = LinkedHashMap<String, JSONObject>()
-        val existingMap = HashMap<String, String>()
-        if (existingFallback != null) {
-            for (i in 0 until existingFallback.length()) {
-                val obj = existingFallback.optJSONObject(i) ?: continue
-                val key = itemMergeKey(obj, fallbackPrefix, i)
-                existingMap[key] = obj.toString()
-            }
-        }
-        var changed = false
+        val incomingItems = ArrayList<Pair<String, JSONObject>>(incomingFirst.length())
+        val incomingKeys = HashSet<String>(incomingFirst.length() * 2)
         for (i in 0 until incomingFirst.length()) {
             val obj = incomingFirst.optJSONObject(i) ?: continue
             val key = itemMergeKey(obj, fallbackPrefix, i)
-            if (!map.containsKey(key)) {
-                map[key] = obj
-                val prevStr = existingMap[key]
-                if (prevStr == null || prevStr != obj.toString()) {
-                    changed = true
-                }
+            if (incomingKeys.add(key)) {
+                incomingItems.add(key to obj)
             }
         }
+        val map = LinkedHashMap<String, JSONObject>(incomingItems.size + (existingFallback?.length() ?: 0))
+        val existingObjByIncomingKey = HashMap<String, JSONObject>(incomingItems.size * 2)
+        val existingRest = ArrayList<Pair<String, JSONObject>>()
         if (existingFallback != null) {
             for (i in 0 until existingFallback.length()) {
                 val obj = existingFallback.optJSONObject(i) ?: continue
                 val key = itemMergeKey(obj, fallbackPrefix, i)
-                if (!map.containsKey(key)) {
-                    map[key] = obj
+                if (key in incomingKeys) {
+                    if (!existingObjByIncomingKey.containsKey(key)) {
+                        existingObjByIncomingKey[key] = obj
+                    }
+                } else {
+                    existingRest.add(key to obj)
                 }
+            }
+        }
+        var changed = false
+        for ((key, obj) in incomingItems) {
+            map[key] = obj
+            val prevObj = existingObjByIncomingKey[key]
+            if (prevObj == null || prevObj.length() != obj.length() || prevObj.toString() != obj.toString()) {
+                changed = true
+            }
+        }
+        for ((key, obj) in existingRest) {
+            if (!map.containsKey(key)) {
+                map[key] = obj
             }
         }
         val out = JSONArray()
@@ -1223,7 +1322,11 @@ object EposApiClient {
         hwArr: JSONArray?,
         awareArr: JSONArray?,
         vkCallsArr: JSONArray?,
+        expectedSessionGen: Long,
     ): JSONObject = cacheMutex.withLock {
+        if (sessionGen.get() != expectedSessionGen) {
+            return@withLock JSONObject()
+        }
         val now = System.currentTimeMillis()
         val root = runCatching { JSONObject(RustCore.readWeeksCache(context)) }.getOrElse { JSONObject() }
         val prevStudentId = root.optLong("studentId", 0L)
@@ -1308,8 +1411,9 @@ object EposApiClient {
         allowNetworkProgressFallback: Boolean = true,
         isBackground: Boolean = false,
     ): QuickMarksOutcome = withContext(Dispatchers.IO) {
+        val startGen = sessionGen.get()
         val cachedLive = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrElse { JSONObject() }
-        val creds = ensureFreshCredentials(context, cachedLive)
+        val creds = ensureFreshCredentials(context, cachedLive, httpClient = quickClient)
         if (creds.authRejected) {
             return@withContext QuickMarksOutcome(ok = false, changed = false, sessionExpired = true)
         }
@@ -1333,6 +1437,7 @@ object EposApiClient {
             token = creds.token,
             studentCookieOverride = creds.studentOverride,
             authRejectedFlag = authRejectedFlag,
+            httpClient = quickClient,
         ) { c, t ->
             getJsonString(
                 url = "$EDU_EPOS_BASE/core/api/marks?created_at_from=$recentFromRu&created_at_to=$marksToRu&$studentParam&page=1&per_page=100",
@@ -1349,14 +1454,22 @@ object EposApiClient {
         val incomingMarks = if (marksOk) parseJsonArraySafe(marksRes.second) else JSONArray()
         val now = System.currentTimeMillis()
 
-        val shouldFetchProgress = allowNetworkProgressFallback && (
+        val bgProgressCooldownElapsed =
+            (now - lastBackgroundProgressAttemptAtMs >= BACKGROUND_PROGRESS_COOLDOWN_MS) &&
+                (now - lastProgressFetchAtMs >= BACKGROUND_PROGRESS_COOLDOWN_MS)
+        val shouldFetchProgress = allowNetworkProgressFallback && if (isBackground) {
+            (!marksOk || incomingMarks.length() == 0) && bgProgressCooldownElapsed
+        } else {
             (!marksOk) ||
                 (incomingMarks.length() == 0) ||
-                (!isBackground && now - lastProgressFetchAtMs > PROGRESS_TTL_MS)
-            )
+                (now - lastProgressFetchAtMs > PROGRESS_TTL_MS)
+        }
         var progressOk = false
         var incomingProgress: JSONArray? = null
         if (shouldFetchProgress) {
+            if (isBackground) {
+                lastBackgroundProgressAttemptAtMs = now
+            }
             val activeCookie = marksRes.third.first.ifBlank { creds.cookie }
             val activeToken = marksRes.third.second.ifBlank { creds.token }
             val pRes = executeWithAuthRetry(
@@ -1365,6 +1478,7 @@ object EposApiClient {
                 token = activeToken,
                 studentCookieOverride = creds.studentOverride,
                 authRejectedFlag = authRejectedFlag,
+                httpClient = quickClient,
             ) { c, t ->
                 getJsonString(
                     url = "$EDU_EPOS_BASE/reports/api/progress/json?$studentParam$acadQuery",
@@ -1388,7 +1502,12 @@ object EposApiClient {
         }
 
         var changed = false
+        var staleSession = false
         val mergedOut = cacheMutex.withLock {
+            if (sessionGen.get() != startGen) {
+                staleSession = true
+                return@withLock JSONObject()
+            }
             val latestCached = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrElse { JSONObject() }
             if (marksOk) {
                 val (mergedMarks, marksChanged) = mergeArraysByKey(
@@ -1402,9 +1521,11 @@ object EposApiClient {
                 }
             }
             if (progressOk && incomingProgress != null) {
-                val prevProgStr = latestCached.optJSONArray("progressMarks")?.toString().orEmpty()
-                val nextProgStr = incomingProgress.toString()
-                if (nextProgStr != prevProgStr) {
+                val prevProg = latestCached.optJSONArray("progressMarks")
+                val progressChanged = prevProg == null ||
+                    prevProg.length() != incomingProgress.length() ||
+                    prevProg.toString() != incomingProgress.toString()
+                if (progressChanged) {
                     latestCached.put("progressMarks", incomingProgress)
                     changed = true
                 }
@@ -1412,6 +1533,7 @@ object EposApiClient {
 
             // Build lightweight payload for mark notifications (keeps cached subject/cf/schedule maps in RAM only)
             val notifyPayload = JSONObject().apply {
+                put("selectedStudentId", creds.effectiveStudentId)
                 latestCached.optJSONArray("subjects")?.let { put("subjects", it) }
                 latestCached.optJSONArray("controlForms")?.let { put("controlForms", it) }
                 latestCached.optJSONArray("scheduleItems")?.let { put("scheduleItems", it) }
@@ -1429,6 +1551,10 @@ object EposApiClient {
                 RustCore.writeLiveCache(context, latestCached.toString())
             }
             latestCached
+        }
+
+        if (staleSession) {
+            return@withContext QuickMarksOutcome(ok = false, changed = false, sessionExpired = false)
         }
 
         mergedOut.put("fetchMode", "marks_quick")
@@ -1449,25 +1575,27 @@ object EposApiClient {
         includeSecondary: Boolean = false,
     ): JSONObject =
         withContext(Dispatchers.IO) {
+            val startGen = sessionGen.get()
             val prefs = RustCore.readPrefs(context)
-            var token = prefs.optString("authToken", "")
+            val initToken = prefs.optString("authToken", "")
             val rawCookie = prefs.optString("cookieHeader", "")
                 .ifBlank { prefs.optString("eposCookies", "") }
             var pid = prefs.optLong("eposProfileId", 0L)
             var uid = prefs.optLong("userId", 0L)
-            var cookie = buildCookieHeader(
-                token = token,
+            val initCookie = buildCookieHeader(
+                token = initToken,
                 profileId = pid,
                 rawCookie = rawCookie,
                 extraLongToken = prefs.optString("longToken", ""),
                 extraKcToken = prefs.optString("kcToken", ""),
             )
             // Persist sanitized cookieHeader back if legacy WebView cookies were stripped
-            if (cookie != rawCookie && cookie.isNotBlank()) {
-                RustCore.setStringPref(context, "cookieHeader", cookie)
-                RustCore.setStringPref(context, "eposCookies", cookie)
+            if (initCookie != rawCookie && initCookie.isNotBlank() && sessionGen.get() == startGen) {
+                RustCore.setStringPref(context, "cookieHeader", initCookie)
+                RustCore.setStringPref(context, "eposCookies", initCookie)
             }
 
+            val activeCredsRef = AtomicReference(initCookie to initToken)
             val cachedLive = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrElse { JSONObject() }
             val result = JSONObject()
             val now = System.currentTimeMillis()
@@ -1481,11 +1609,10 @@ object EposApiClient {
 
             try {
                 // If token or cookie is missing (e.g., restored from backup having only longToken/kcToken), refresh proactively
-                if (token.isBlank() || cookie.isBlank()) {
+                if (initToken.isBlank() || initCookie.isBlank()) {
                     when (val rr = refreshSessionInternal(context)) {
                         is RefreshResult.Refreshed -> {
-                            token = rr.token
-                            cookie = rr.cookie
+                            activeCredsRef.set(rr.cookie to rr.token)
                             if (rr.profileId > 0L) pid = rr.profileId
                         }
                         is RefreshResult.AuthRejected -> {
@@ -1502,20 +1629,32 @@ object EposApiClient {
                     studentCookieOverride: Long = 0L,
                     countAsCore: Boolean = true,
                 ): Pair<Int, String> {
+                    val (curCookie, curToken) = activeCredsRef.get()
+                    val reqCookie = if (studentCookieOverride > 0L) {
+                        withCookieProfileId(curCookie, studentCookieOverride)
+                    } else {
+                        curCookie
+                    }
                     val res = executeWithAuthRetry(
                         context = context,
-                        cookie = cookie,
-                        token = token,
+                        cookie = reqCookie,
+                        token = curToken,
                         studentCookieOverride = studentCookieOverride,
                         authRejectedFlag = authRejectedFlag,
                     ) { c, t ->
                         getJsonString(url, c, t)
                     }
-                    if (res.third.second.isNotBlank() && res.third.second != token) {
-                        token = res.third.second
-                        if (studentCookieOverride <= 0L && res.third.first.isNotBlank()) {
-                            cookie = res.third.first
+                    if (res.third.second.isNotBlank() && (res.third.second != curToken || res.third.first != reqCookie)) {
+                        val updatedCookie = if (res.third.first.isNotBlank()) {
+                            if (studentCookieOverride > 0L) {
+                                withCookieProfileId(res.third.first, studentCookieOverride)
+                            } else {
+                                res.third.first
+                            }
+                        } else {
+                            reqCookie
                         }
+                        activeCredsRef.set(updatedCookie to res.third.second)
                     }
                     if (countAsCore && res.first in 200..299) {
                         okCount.incrementAndGet()
@@ -1546,9 +1685,13 @@ object EposApiClient {
 
                 if (needDictRefresh) {
                     // 1. Resolve UserData (/core/api/profiles?ids=$pid -> user_id) -> ProfileData (/acl/api/users?ids=$uid)
-                    val chain = resolveUserChain(context, cookie, token, pid, uid, allowRefresh = true)
-                    if (chain.activeCookie.isNotBlank()) cookie = chain.activeCookie
-                    if (chain.activeToken.isNotBlank()) token = chain.activeToken
+                    val (curCookie, curToken) = activeCredsRef.get()
+                    val chain = resolveUserChain(context, curCookie, curToken, pid, uid, allowRefresh = true)
+                    if (chain.activeCookie.isNotBlank() || chain.activeToken.isNotBlank()) {
+                        activeCredsRef.set(
+                            chain.activeCookie.ifBlank { curCookie } to chain.activeToken.ifBlank { curToken }
+                        )
+                    }
                     if (chain.hadSuccess) okCount.incrementAndGet()
                     chainHttpError = chain.httpError
                     if (chain.roleType.isNotBlank()) roleType = chain.roleType
@@ -1558,6 +1701,9 @@ object EposApiClient {
                         return@withContext result
                     }
 
+                    if (sessionGen.get() != startGen) {
+                        return@withContext result
+                    }
                     if (chain.profileId > 0L) {
                         pid = chain.profileId
                         RustCore.setStringPref(context, "eposProfileId", pid.toString())
@@ -1579,7 +1725,7 @@ object EposApiClient {
                     val discoveredStudentIds = mutableListOf<Long>()
                     if (chain.studentId > 0L) discoveredStudentIds.add(chain.studentId)
                     val aclProfiles = profileObj.optJSONArray("profiles") ?: JSONArray()
-                    if (aclProfiles.length() > 0) {
+                    if (aclProfiles.length() > 0 && sessionGen.get() == startGen) {
                         RustCore.setStringPref(context, "eposProfiles", aclProfiles.toString())
                     }
                     for (i in 0 until aclProfiles.length()) {
@@ -1690,11 +1836,12 @@ object EposApiClient {
                     0L
                 }
                 if (selectedStudentId > 0L) {
-                    if (selectedStudentId != savedStudentIdPref) {
+                    if (selectedStudentId != savedStudentIdPref && sessionGen.get() == startGen) {
                         RustCore.setStringPref(context, "selectedStudentId", selectedStudentId.toString())
                     }
                     if (studentCookieOverride > 0L) {
-                        cookie = withCookieProfileId(cookie, studentCookieOverride)
+                        val (curC, curT) = activeCredsRef.get()
+                        activeCredsRef.set(withCookieProfileId(curC, studentCookieOverride) to curT)
                     }
                 }
 
@@ -1828,7 +1975,7 @@ object EposApiClient {
                     }
                     val awareDef = async {
                         val r = authedGet(
-                            "$EDU_EPOS_BASE/core/api/aware_journals?week_from=$weekFromIso&week_to=$weekToIso&student_profile_ids=$selectedStudentId",
+                            "$EDU_EPOS_BASE/core/api/aware_journals?week_from=$weekFromIso&week_to=$weekToIso&student_profile_ids=$effectiveStudentId",
                             studentCookieOverride,
                         )
                         awareOk = r.first in 200..299
@@ -2105,21 +2252,42 @@ object EposApiClient {
                             vkCallsOk = true
                             JSONArray()
                         } else {
-                            runCatching {
-                                val callCookie = if (studentCookieOverride > 0L) withCookieProfileId(cookie, studentCookieOverride) else cookie
+                            runSuspendCatching {
+                                val (curC, curT) = activeCredsRef.get()
+                                val callCookie = if (studentCookieOverride > 0L) withCookieProfileId(curC, studentCookieOverride) else curC
                                 val body = JSONObject().apply {
                                     put("lesson_schedule_item_ids", JSONArray(schedItemIds.toList()))
                                     put("with_call", true)
                                     put("with_lesson_schedule_item", true)
                                 }.toString()
-                                val r = postJsonString(
-                                    "$EDU_EPOS_BASE/vk-id/api/chat_call/list_chat_calls",
-                                    body,
-                                    callCookie,
-                                    token,
-                                )
-                                vkCallsOk = r.first in 200..299
-                                if (vkCallsOk) parseJsonArraySafe(r.second) else null
+                                val res = executeWithAuthRetry(
+                                    context = context,
+                                    cookie = callCookie,
+                                    token = curT,
+                                    studentCookieOverride = studentCookieOverride,
+                                    authRejectedFlag = authRejectedFlag,
+                                ) { c, t ->
+                                    postJsonString(
+                                        "$EDU_EPOS_BASE/vk-id/api/chat_call/list_chat_calls",
+                                        body,
+                                        c,
+                                        t,
+                                    )
+                                }
+                                if (res.third.second.isNotBlank() && (res.third.second != curT || res.third.first != callCookie)) {
+                                    val updatedCookie = if (res.third.first.isNotBlank()) {
+                                        if (studentCookieOverride > 0L) {
+                                            withCookieProfileId(res.third.first, studentCookieOverride)
+                                        } else {
+                                            res.third.first
+                                        }
+                                    } else {
+                                        callCookie
+                                    }
+                                    activeCredsRef.set(updatedCookie to res.third.second)
+                                }
+                                vkCallsOk = res.first in 200..299
+                                if (vkCallsOk) parseJsonArraySafe(res.second) else null
                             }.getOrNull()
                         }
                     }
@@ -2172,6 +2340,7 @@ object EposApiClient {
                         hwArr = if (hwOk) studentHwArr else null,
                         awareArr = if (awareOk) awareArr else null,
                         vkCallsArr = if (vkCallsOk) vkCallsArr else null,
+                        expectedSessionGen = startGen,
                     )
 
                     result.put("scheduleItems", flattenedWeeks.optJSONArray("scheduleItems") ?: JSONArray())
@@ -2229,12 +2398,36 @@ object EposApiClient {
                     else -> ""
                 }
                 result.put("networkError", errHint)
+                val didNeedProgress = shouldFetchProgress && effectiveStudentId > 0L
+                val canEstablishBaseline = (needFullMarksHistory || forceFull) &&
+                    marksOk &&
+                    (!didNeedProgress || progressOk)
                 cacheMutex.withLock {
+                    if (sessionGen.get() != startGen) {
+                        return@withContext result
+                    }
+                    // Re-read liveCache under cacheMutex before merging so concurrent quick-marks updates aren't clobbered
+                    val latestCached = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrElse { JSONObject() }
+                    val latestMarks = latestCached.optJSONArray("marks")
+                    if (latestMarks != null && latestMarks.length() > 0) {
+                        if (!marksOk) {
+                            result.put("marks", latestMarks)
+                        } else if (!needFullMarksHistory) {
+                            val curMarks = result.optJSONArray("marks") ?: JSONArray()
+                            result.put("marks", mergeArraysByKey(curMarks, latestMarks, "mk").first)
+                        }
+                    }
+                    if (!progressOk) {
+                        val latestProgress = latestCached.optJSONArray("progressMarks")
+                        if (latestProgress != null && latestProgress.length() > 0) {
+                            result.put("progressMarks", latestProgress)
+                        }
+                    }
                     runCatching {
                         MarkNotificationHelper.inspectAndNotifyNewMarks(
                             context = context,
                             liveJson = result,
-                            allowBaseline = needFullMarksHistory || forceFull,
+                            allowBaseline = canEstablishBaseline,
                         )
                     }
                     RustCore.writeLiveCache(context, result.toString())
@@ -2276,6 +2469,7 @@ object EposApiClient {
     private suspend fun ensureFreshCredentials(
         context: Context,
         liveCache: JSONObject? = null,
+        httpClient: OkHttpClient = client,
     ): ActiveCredentials {
         val prefs = RustCore.readPrefs(context)
         var token = prefs.optString("authToken", "")
@@ -2292,7 +2486,7 @@ object EposApiClient {
         )
 
         if (token.isBlank() || cookie.isBlank()) {
-            when (val rr = refreshSessionInternal(context)) {
+            when (val rr = refreshSessionInternal(context, httpClient = httpClient)) {
                 is RefreshResult.Refreshed -> {
                     token = rr.token
                     cookie = rr.cookie
@@ -3094,26 +3288,45 @@ object EposApiClient {
 
     suspend fun setHomeworkReady(context: Context, studentHomeworkId: Long, isReady: Boolean): Boolean =
         withContext(Dispatchers.IO) {
-            val (cookie, token) = currentCookieAndToken(context)
+            val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+            val creds = ensureFreshCredentials(context, liveCache)
+            if (creds.authRejected) return@withContext false
+            val authRejectedFlag = AtomicBoolean(false)
             val body = JSONObject().apply { put("is_ready", isReady) }.toString()
-            val (code, _, _) = executeWithAuthRetry(context, cookie, token) { c, t ->
+            val (code, _, _) = executeWithAuthRetry(
+                context = context,
+                cookie = creds.cookie,
+                token = creds.token,
+                studentCookieOverride = creds.studentOverride,
+                authRejectedFlag = authRejectedFlag,
+            ) { c, t ->
                 putJsonString("$EDU_EPOS_BASE/core/api/student_homeworks/$studentHomeworkId", body, c, t)
             }
-            code in 200..299
+            !authRejectedFlag.get() && code in 200..299
         }
 
     suspend fun postAwareJournal(context: Context, weekFrom: String, weekTo: String, studentId: Long): Boolean =
         withContext(Dispatchers.IO) {
-            val (cookie, token) = currentCookieAndToken(context)
+            val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+            val creds = ensureFreshCredentials(context, liveCache)
+            if (creds.authRejected) return@withContext false
+            val authRejectedFlag = AtomicBoolean(false)
+            val targetStudentId = if (studentId > 0L) studentId else creds.effectiveStudentId
             val body = JSONObject().apply {
                 put("week_from", weekFrom)
                 put("week_to", weekTo)
-                put("student_profile_id", studentId)
+                put("student_profile_id", targetStudentId)
             }.toString()
-            val (code, _, _) = executeWithAuthRetry(context, cookie, token) { c, t ->
+            val (code, _, _) = executeWithAuthRetry(
+                context = context,
+                cookie = creds.cookie,
+                token = creds.token,
+                studentCookieOverride = creds.studentOverride,
+                authRejectedFlag = authRejectedFlag,
+            ) { c, t ->
                 postJsonString("$EDU_EPOS_BASE/core/api/aware_journals", body, c, t)
             }
-            code in 200..299
+            !authRejectedFlag.get() && code in 200..299
         }
 
     suspend fun createAbsenceNotification(
@@ -3123,18 +3336,32 @@ object EposApiClient {
         reasonId: Int,
         description: String,
     ): Boolean = withContext(Dispatchers.IO) {
-        val (cookie, token) = currentCookieAndToken(context)
+        val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+        val creds = ensureFreshCredentials(context, liveCache)
+        if (creds.authRejected) return@withContext false
+        val authRejectedFlag = AtomicBoolean(false)
+        val targetStudentId = if (studentId > 0L) studentId else creds.effectiveStudentId
         val body = JSONObject().apply {
-            put("student_profile_id", studentId)
+            put("student_profile_id", targetStudentId)
             put("date_from", dateIso)
             put("date_to", dateIso)
             put("reason_id", reasonId)
             put("description", description)
         }.toString()
-        val (code, _, _) = executeWithAuthRetry(context, cookie, token) { c, t ->
+        val (code, _, _) = executeWithAuthRetry(
+            context = context,
+            cookie = creds.cookie,
+            token = creds.token,
+            studentCookieOverride = creds.studentOverride,
+            authRejectedFlag = authRejectedFlag,
+        ) { c, t ->
             postJsonString("$EDU_EPOS_BASE/core/api/attendance_notifications", body, c, t)
         }
-        code in 200..299
+        val ok = !authRejectedFlag.get() && code in 200..299
+        if (ok) {
+            lastSecondaryFetchAtMs = 0L
+        }
+        ok
     }
 
     suspend fun postHomeworkComment(
@@ -3145,20 +3372,36 @@ object EposApiClient {
         if (homeworkEntryId <= 0L || comment.isBlank()) {
             return@withContext false to "Не указан идентификатор задания или текст комментария"
         }
+        val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+        val creds = ensureFreshCredentials(context, liveCache)
+        if (creds.authRejected) {
+            return@withContext false to "Сессия ЭПОС завершилась. Войдите снова."
+        }
         val prefs = RustCore.readPrefs(context)
         val uid = prefs.optLong("userId", 0L)
-        val (cookie, token) = currentCookieAndToken(context)
+        val authRejectedFlag = AtomicBoolean(false)
         val body = JSONObject().apply {
             if (uid > 0L) put("user_id", uid)
             put("homework_entry_id", homeworkEntryId)
             put("comment", comment.trim())
             put("homework_entry", JSONObject())
         }.toString()
-        val (code, resp, _) = executeWithAuthRetry(context, cookie, token) { c, t ->
+        val (code, resp, _) = executeWithAuthRetry(
+            context = context,
+            cookie = creds.cookie,
+            token = creds.token,
+            studentCookieOverride = creds.studentOverride,
+            authRejectedFlag = authRejectedFlag,
+        ) { c, t ->
             postJsonString("$EDU_EPOS_BASE/core/api/homework_entry_comments", body, c, t)
         }
-        if (code in 200..299) true to "Комментарий добавлен"
-        else false to "Не удалось отправить комментарий (HTTP $code${if (resp.isNotBlank()) ": ${resp.take(80)}" else ""})"
+        if (authRejectedFlag.get()) {
+            false to "Сессия ЭПОС завершилась. Войдите снова."
+        } else if (code in 200..299) {
+            true to "Комментарий добавлен"
+        } else {
+            false to "Не удалось отправить комментарий (HTTP $code${if (resp.isNotBlank()) ": ${resp.take(80)}" else ""})"
+        }
     }
 
     private data class ResolvedStudentHomework(
@@ -3366,7 +3609,7 @@ object EposApiClient {
                     .header("User-Agent", "okhttp/4.12.0")
                     .apply { if (c.isNotBlank()) header("cookie", c) }
                     .build()
-                client.newCall(uploadReq).execute().use { r -> r.code to r.body?.string().orEmpty() }
+                client.newCall(uploadReq).awaitResponse().use { r -> r.code to r.body?.string().orEmpty() }
             }
             if (upRes.third.second.isNotBlank()) activeToken = upRes.third.second
             if (upRes.third.first.isNotBlank()) activeCookie = upRes.third.first
@@ -3472,12 +3715,40 @@ object EposApiClient {
 
     suspend fun deleteAbsenceNotification(context: Context, notifId: Long): Boolean =
         withContext(Dispatchers.IO) {
-            val (cookie, token) = currentCookieAndToken(context)
-            val (code, _, _) = executeWithAuthRetry(context, cookie, token) { c, t ->
+            val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+            val creds = ensureFreshCredentials(context, liveCache)
+            if (creds.authRejected) return@withContext false
+            val authRejectedFlag = AtomicBoolean(false)
+            val (code, _, _) = executeWithAuthRetry(
+                context = context,
+                cookie = creds.cookie,
+                token = creds.token,
+                studentCookieOverride = creds.studentOverride,
+                authRejectedFlag = authRejectedFlag,
+            ) { c, t ->
                 deleteRequest("$EDU_EPOS_BASE/core/api/attendance_notifications/$notifId", c, t) to ""
             }
-            code in 200..299
+            val ok = !authRejectedFlag.get() && code in 200..299
+            if (ok) {
+                lastSecondaryFetchAtMs = 0L
+            }
+            ok
         }
+
+    private fun isTrustedPermkraiHttpsUrl(url: HttpUrl): Boolean {
+        if (!url.isHttps) return false
+        val host = url.host.lowercase(Locale.ROOT)
+        return host == "permkrai.ru" || host.endsWith(".permkrai.ru")
+    }
+
+    private fun pruneOldCachedDownloads(downloadsDir: File) {
+        val cutoff = System.currentTimeMillis() - DOWNLOAD_CACHE_TTL_MS
+        downloadsDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.lastModified() in 1L until cutoff) {
+                runCatching { f.delete() }
+            }
+        }
+    }
 
     suspend fun downloadAuthenticatedFile(
         context: Context,
@@ -3485,53 +3756,90 @@ object EposApiClient {
         suggestedName: String,
     ): AttachmentDownloadResult = withContext(Dispatchers.IO) {
         val normalizedUrl = normalizeAttachmentUrl(rawUrl).replace(" ", "%20")
-        if (normalizedUrl.isBlank()) {
-            return@withContext AttachmentDownloadResult(false, null, "", "", "Некорректная ссылка на файл")
+        val initialUrl = normalizedUrl.toHttpUrlOrNull()
+        if (initialUrl == null || !initialUrl.isHttps) {
+            return@withContext AttachmentDownloadResult(
+                success = false,
+                localFile = null,
+                fileName = "",
+                mimeType = "",
+                message = "Некорректная или небезопасная ссылка на файл",
+                savedToPublic = false,
+            )
         }
 
-        val downloadsDir = File(context.filesDir, "downloads").apply { mkdirs() }
+        val downloadsDir = File(context.cacheDir, "downloads").apply { mkdirs() }
+        pruneOldCachedDownloads(downloadsDir)
         val tempFile = File(downloadsDir, ".tmp_${System.currentTimeMillis()}_${normalizedUrl.hashCode().toUInt()}.part")
 
         var contentDisposition = ""
         var contentTypeHeader = ""
-        var finalUrl = normalizedUrl
+        var finalUrl = initialUrl.toString()
         var htmlErrorDetected = false
+        var sizeLimitExceeded = false
         var attemptIndex = 0
 
         try {
-            val (cookie, token) = currentCookieAndToken(context)
-            val prefs = RustCore.readPrefs(context)
-            val selectedStudentId = prefs.optLong("selectedStudentId", 0L)
-            val profileId = prefs.optLong("eposProfileId", 0L)
-            val roleType = prefs.optString("eposProfileType", "")
-            val studentOverride = if (selectedStudentId > 0L && roleType != "parent" && selectedStudentId != profileId) {
-                selectedStudentId
-            } else {
-                0L
+            val liveCache = runCatching { JSONObject(RustCore.readLiveCache(context)) }.getOrNull()
+            val creds = ensureFreshCredentials(context, liveCache)
+            if (creds.authRejected) {
+                return@withContext AttachmentDownloadResult(
+                    success = false,
+                    localFile = null,
+                    fileName = "",
+                    mimeType = "",
+                    message = "Сессия ЭПОС завершилась. Войдите снова.",
+                    savedToPublic = false,
+                )
             }
-            val effectiveInitialCookie = if (studentOverride > 0L) withCookieProfileId(cookie, studentOverride) else cookie
 
             val (httpCode, statusNote, _) = executeWithAuthRetry(
                 context = context,
-                cookie = effectiveInitialCookie,
-                token = token,
-                studentCookieOverride = studentOverride,
+                cookie = creds.cookie,
+                token = creds.token,
+                studentCookieOverride = creds.studentOverride,
             ) { activeCookie, _ ->
                 val currentAttempt = attemptIndex++
                 if (tempFile.exists()) tempFile.delete()
 
-                val reqBuilder = Request.Builder()
-                    .url(normalizedUrl)
-                    .get()
-                    .header("Accept", "*/*")
-                    .header("User-Agent", "okhttp/4.12.0")
+                var hopUrl: HttpUrl = initialUrl
+                var hops = 0
+                var finalResp: Response? = null
+                while (true) {
+                    val reqBuilder = Request.Builder()
+                        .url(hopUrl)
+                        .get()
+                        .header("Accept", "*/*")
+                        .header("User-Agent", "okhttp/4.12.0")
 
-                val host = runCatching { java.net.URL(normalizedUrl).host.lowercase(Locale.ROOT) }.getOrDefault("")
-                if (activeCookie.isNotBlank() && (host.endsWith("permkrai.ru") || host.isEmpty())) {
-                    reqBuilder.header("cookie", activeCookie)
+                    if (activeCookie.isNotBlank() && isTrustedPermkraiHttpsUrl(hopUrl)) {
+                        reqBuilder.header("cookie", activeCookie)
+                    }
+
+                    val resp = downloadNoRedirectClient.newCall(reqBuilder.build()).awaitResponse()
+                    if (resp.code in setOf(301, 302, 303, 307, 308)) {
+                        val location = resp.header("Location")?.trim().orEmpty()
+                        resp.close()
+                        if (location.isBlank() || hops >= MAX_DOWNLOAD_REDIRECTS) {
+                            return@executeWithAuthRetry 0 to "redirect_error"
+                        }
+                        val nextUrl = hopUrl.resolve(location)
+                        if (nextUrl == null || !nextUrl.isHttps) {
+                            return@executeWithAuthRetry 0 to "unsafe_redirect"
+                        }
+                        if (isLoginRedirectUrl(nextUrl.toString())) {
+                            htmlErrorDetected = true
+                            return@executeWithAuthRetry if (currentAttempt == 0) 401 to "html_auth" else 422 to "html_error"
+                        }
+                        hopUrl = nextUrl
+                        hops++
+                        continue
+                    }
+                    finalResp = resp
+                    break
                 }
 
-                client.newCall(reqBuilder.build()).execute().use { resp ->
+                finalResp!!.use { resp ->
                     val code = resp.code
                     if (code == 401 || code == 403) {
                         return@executeWithAuthRetry code to "auth"
@@ -3558,12 +3866,24 @@ object EposApiClient {
                     }
 
                     val body = resp.body ?: return@executeWithAuthRetry 0 to "empty"
+                    val contentLen = body.contentLength()
+                    if (contentLen > MAX_ATTACHMENT_DOWNLOAD_BYTES) {
+                        sizeLimitExceeded = true
+                        return@executeWithAuthRetry 413 to "size_limit"
+                    }
+
+                    var totalWritten = 0L
                     body.byteStream().use { input ->
                         FileOutputStream(tempFile).use { out ->
                             val buf = ByteArray(16 * 1024)
                             while (true) {
                                 val r = input.read(buf)
                                 if (r <= 0) break
+                                totalWritten += r
+                                if (totalWritten > MAX_ATTACHMENT_DOWNLOAD_BYTES) {
+                                    sizeLimitExceeded = true
+                                    return@executeWithAuthRetry 413 to "size_limit"
+                                }
                                 out.write(buf, 0, r)
                             }
                             out.flush()
@@ -3584,6 +3904,10 @@ object EposApiClient {
             if (statusNote != "ok" || httpCode !in 200..299 || !tempFile.isFile || tempFile.length() <= 0L) {
                 tempFile.delete()
                 val errMsg = when {
+                    sizeLimitExceeded || statusNote == "size_limit" ->
+                        "Файл слишком большой (максимум 50 МБ)"
+                    statusNote == "unsafe_redirect" || statusNote == "redirect_error" ->
+                        "Не удалось скачать файл (некорректное перенаправление)"
                     htmlErrorDetected || statusNote == "html_error" || statusNote == "html_auth" ->
                         "Не удалось скачать файл (сервер вернул страницу входа вместо файла)"
                     httpCode == 401 || httpCode == 403 ->
@@ -3595,7 +3919,7 @@ object EposApiClient {
                     else ->
                         "Не удалось скачать файл (проверьте подключение)"
                 }
-                return@withContext AttachmentDownloadResult(false, null, "", "", errMsg)
+                return@withContext AttachmentDownloadResult(false, null, "", "", errMsg, savedToPublic = false)
             }
 
             val cdFileName = parseContentDispositionFilename(contentDisposition)
@@ -3627,7 +3951,8 @@ object EposApiClient {
 
             val safeName = sanitizeFileName(chosenRawName, fallbackExt)
             val finalMime = inferMimeType(safeName, contentTypeHeader)
-            val localFile = File(downloadsDir, safeName)
+            val uniqueCacheName = "${System.currentTimeMillis()}_$safeName"
+            val localFile = File(downloadsDir, uniqueCacheName)
 
             if (localFile.exists()) localFile.delete()
             if (!tempFile.renameTo(localFile)) {
@@ -3635,15 +3960,19 @@ object EposApiClient {
                 tempFile.delete()
             }
 
-            copyToPublicDownloads(context, localFile, safeName, finalMime)
+            val savedPublic = copyToPublicDownloads(context, localFile, safeName, finalMime)
 
             AttachmentDownloadResult(
                 success = true,
                 localFile = localFile,
                 fileName = safeName,
                 mimeType = finalMime,
-                message = "Файл сохранён в Загрузки/EPOS",
+                message = if (savedPublic) "Файл сохранён в Загрузки/EPOS" else "Файл загружен для просмотра",
+                savedToPublic = savedPublic,
             )
+        } catch (ce: CancellationException) {
+            runCatching { tempFile.delete() }
+            throw ce
         } catch (t: Throwable) {
             runCatching { tempFile.delete() }
             AttachmentDownloadResult(
@@ -3652,12 +3981,13 @@ object EposApiClient {
                 fileName = "",
                 mimeType = "",
                 message = "Ошибка загрузки файла: ${t.localizedMessage ?: t.javaClass.simpleName}",
+                savedToPublic = false,
             )
         }
     }
 
-    private fun copyToPublicDownloads(context: Context, sourceFile: File, fileName: String, mimeType: String) {
-        runCatching {
+    private fun copyToPublicDownloads(context: Context, sourceFile: File, fileName: String, mimeType: String): Boolean {
+        return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
@@ -3666,9 +3996,13 @@ object EposApiClient {
                     put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/EPOS")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return@runCatching false
                 try {
-                    resolver.openOutputStream(uri)?.use { out ->
+                    val stream = resolver.openOutputStream(uri) ?: run {
+                        runCatching { resolver.delete(uri, null, null) }
+                        return@runCatching false
+                    }
+                    stream.use { out ->
                         FileInputStream(sourceFile).use { input ->
                             input.copyTo(out)
                         }
@@ -3678,6 +4012,7 @@ object EposApiClient {
                         put(MediaStore.Downloads.IS_PENDING, 0)
                     }
                     resolver.update(uri, doneValues, null, null)
+                    true
                 } catch (t: Throwable) {
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
@@ -3688,8 +4023,9 @@ object EposApiClient {
                 val targetDir = File(baseDownloads, "EPOS").apply { mkdirs() }
                 val destFile = File(targetDir, fileName)
                 sourceFile.copyTo(destFile, overwrite = true)
+                destFile.isFile && destFile.length() == sourceFile.length()
             }
-        }
+        }.getOrDefault(false)
     }
 
     private fun normalizeAttachmentUrl(rawUrl: String): String {

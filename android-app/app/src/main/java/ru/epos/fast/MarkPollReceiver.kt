@@ -26,24 +26,34 @@ class MarkPollReceiver : BroadcastReceiver() {
             return
         }
 
-        // If the app is visible, MainActivity handles faster foreground polling itself.
+        // If the app is visible, MainActivity handles foreground polling itself; do not re-arm 30s alarm.
         if (MarkNotificationHelper.isAppInForeground) {
-            MarkNotificationHelper.scheduleNextPollAlarm(appCtx, MarkNotificationHelper.POLL_INTERVAL_MS)
+            MarkNotificationHelper.pauseForegroundAlarm(appCtx)
             return
         }
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            var ok = false
+            var outcome: QuickMarksOutcome? = null
             try {
-                ok = withTimeoutOrNull(8_500L) {
-                    EposApiClient.fetchQuickMarksForNotifications(appCtx)
-                } ?: false
+                outcome = withTimeoutOrNull(8_500L) {
+                    EposApiClient.fetchQuickMarksResult(
+                        context = appCtx,
+                        allowNetworkProgressFallback = true,
+                        isBackground = true,
+                    )
+                }
             } catch (_: Throwable) {
-                ok = false
+                outcome = null
             } finally {
-                val nextDelayMs = MarkNotificationHelper.recordPollOutcomeAndNextDelay(appCtx, ok)
-                MarkNotificationHelper.scheduleNextPollAlarm(appCtx, nextDelayMs)
+                if (outcome?.sessionExpired == true) {
+                    MarkNotificationHelper.cancelBackgroundCheck(appCtx)
+                } else if (MarkNotificationHelper.isAppInForeground) {
+                    MarkNotificationHelper.pauseForegroundAlarm(appCtx)
+                } else {
+                    val nextDelayMs = MarkNotificationHelper.recordPollOutcomeAndNextDelay(appCtx, outcome?.ok == true)
+                    MarkNotificationHelper.scheduleNextPollAlarm(appCtx, nextDelayMs)
+                }
                 runCatching { pendingResult.finish() }
             }
         }

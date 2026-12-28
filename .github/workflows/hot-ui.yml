@@ -31,7 +31,7 @@ on:
         default: '9999'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: hot-ui-${{ inputs.channel }}
@@ -42,6 +42,8 @@ jobs:
     name: Build & Publish Hot-UI Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
 
     steps:
       - name: Validate inputs

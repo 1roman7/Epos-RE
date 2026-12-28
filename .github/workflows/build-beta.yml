@@ -18,7 +18,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-beta-${{ github.ref }}
@@ -29,6 +29,10 @@ jobs:
     name: Build Beta APK & Hot-UI
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version_code: ${{ steps.meta.outputs.version_code }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      hot_ui_zip: ${{ steps.meta.outputs.hot_ui_zip }}
 
     steps:
       - name: Checkout repository
@@ -380,13 +384,33 @@ jobs:
             out/ui-v*.zip
             out/manifest.json
 
+  publish-beta:
+    name: Publish Beta Prerelease (manual opt-in)
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_beta_prerelease == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download beta build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: epos-re-beta-v${{ needs.build.outputs.version_code }}
+          path: out
+
       - name: Publish beta prerelease (manual opt-in only)
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_beta_prerelease == true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          HOT_UI_ZIP: ${{ steps.meta.outputs.hot_ui_zip }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          HOT_UI_ZIP: ${{ needs.build.outputs.hot_ui_zip }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail

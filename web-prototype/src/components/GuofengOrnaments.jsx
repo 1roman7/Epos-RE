@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useId } from 'react';
 
 /* =========================================================================
    ЮВЕЛИРНАЯ ЖИВАЯ БИБЛИОТЕКА КИТАЙСКОЙ ГРАФИКИ «НЕБЕСНЫЙ ВОСТОК»
@@ -28,7 +28,8 @@ const MEIHUA_CLUSTERS = [
 ];
 
 /* 1. Живое многослойное панно фона (Фото 1: облака, шлейфы, хвойные веера, решётка, сфера) */
-export const GuofengBackdrop = () => (
+export const GuofengBackdrop = memo(function GuofengBackdrop() {
+  return (
   <svg
     viewBox="0 0 420 860"
     fill="none"
@@ -260,10 +261,12 @@ export const GuofengBackdrop = () => (
       <rect x="254" y="822" width="84" height="5" rx="2.5" fill="#B8873A" fillOpacity="0.45" />
     </g>
   </svg>
-);
+  );
+});
 
 /* 2. Изогнутая императорская кровля Пайлоу с пульсирующей жемчужиной */
-export const GuofengPailouRoofCrest = () => (
+export const GuofengPailouRoofCrest = memo(function GuofengPailouRoofCrest() {
+  return (
   <svg
     viewBox="0 0 420 20"
     fill="none"
@@ -294,10 +297,12 @@ export const GuofengPailouRoofCrest = () => (
     ))}
     <circle cx="210" cy="5.5" r="3.4" fill="#FFF2BE" stroke="#1E31CA" strokeWidth="1" />
   </svg>
-);
+  );
+});
 
 /* 3. Дворцовые фонарики 宫灯 */
-export const GuofengLanternPendant = ({ side = 'left' }) => (
+export const GuofengLanternPendant = memo(function GuofengLanternPendant({ side = 'left' }) {
+  return (
   <svg
     width="21"
     height="33"
@@ -329,7 +334,8 @@ export const GuofengLanternPendant = ({ side = 'left' }) => (
     <circle cx="14" cy="35" r="2.1" fill="#00D4FF" stroke="#F6DC9D" strokeWidth="0.8" />
     <path d="M11.5 36.8V44 M14 37V45.5 M16.5 36.8V44" stroke="#7692FF" strokeWidth="1.5" strokeLinecap="round" />
   </svg>
-);
+  );
+});
 
 /* 4. Резной уголок 回纹 + камень */
 export const GuofengCorner = ({ pos = 'tl', size = 28, color = '#E8C872', gem = '#1B2CC1' }) => {
@@ -483,70 +489,75 @@ export const GuofengPlaque = ({
 };
 
 /* 7. 3D змеевидная лента с бусинами и искрами (Фото 2) */
-export const GuofengDragonRibbon = () => (
-  <svg
-    viewBox="0 0 380 90"
-    fill="none"
-    preserveAspectRatio="none"
-    aria-hidden="true"
-    style={{
-      position: 'absolute',
-      inset: 0,
-      width: '100%',
-      height: '100%',
-      pointerEvents: 'none',
-      zIndex: 1,
-    }}
-  >
-    <defs>
-      <linearGradient id="gf_rib_ivory" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stopColor="#FFF9EB" />
-        <stop offset="55%" stopColor="#EAD7AF" />
-        <stop offset="100%" stopColor="#C3964B" />
-      </linearGradient>
-      <linearGradient id="gf_rib_crimson" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stopColor="#00D4FF" />
-        <stop offset="55%" stopColor="#3156E2" />
-        <stop offset="100%" stopColor="#142970" />
-      </linearGradient>
-    </defs>
+export const GuofengDragonRibbon = memo(function GuofengDragonRibbon() {
+  const uid = useId().replace(/:/g, '');
+  const ivoryId = `gf_rib_ivory_${uid}`;
+  const crimsonId = `gf_rib_crimson_${uid}`;
+  return (
+    <svg
+      viewBox="0 0 380 90"
+      fill="none"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+        zIndex: 1,
+      }}
+    >
+      <defs>
+        <linearGradient id={ivoryId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#FFF9EB" />
+          <stop offset="55%" stopColor="#EAD7AF" />
+          <stop offset="100%" stopColor="#C3964B" />
+        </linearGradient>
+        <linearGradient id={crimsonId} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#00D4FF" />
+          <stop offset="55%" stopColor="#3156E2" />
+          <stop offset="100%" stopColor="#142970" />
+        </linearGradient>
+      </defs>
 
-    <circle cx="315" cy="40" r="46" stroke="#F6DC9D" strokeOpacity="0.16" strokeWidth="1.5" />
-    <circle cx="315" cy="40" r="37" stroke="#F6DC9D" strokeOpacity="0.12" strokeWidth="1" strokeDasharray="3 3" />
+      <circle cx="315" cy="40" r="46" stroke="#F6DC9D" strokeOpacity="0.16" strokeWidth="1.5" />
+      <circle cx="315" cy="40" r="37" stroke="#F6DC9D" strokeOpacity="0.12" strokeWidth="1" strokeDasharray="3 3" />
 
-    <path
-      d="M-8 84 C 42 54, 95 84, 152 62 C 210 40, 268 80, 342 38 C 360 28, 376 16, 386 8 L386 20 C372 30, 356 42, 338 52 C266 92, 208 52, 150 74 C95 94, 42 68, -8 90 Z"
-      fill="url(#gf_rib_ivory)"
-      fillOpacity="0.86"
-    />
-    <path
-      d="M-8 87 C 42 59, 95 87, 152 66 C 210 44, 268 83, 342 43 C 362 32, 376 20, 386 13"
-      stroke="url(#gf_rib_crimson)"
-      strokeWidth="6"
-      strokeLinecap="round"
-    />
-    <path
-      d="M-8 85 C 42 57, 95 85, 152 64 C 210 42, 268 81, 342 41 C 362 30, 376 18, 386 11"
-      stroke="#F6DC9D"
-      strokeWidth="1.25"
-    />
-
-    {[
-      [34, 69], [68, 71], [108, 75], [148, 64], [188, 54], [228, 60], [268, 64], [308, 53], [346, 37],
-    ].map(([x, y], i) => (
-      <circle key={i} cx={x} cy={y} r="2" fill="#FFF9EC" fillOpacity="0.94" />
-    ))}
-    {[
-      [126, 18, 6], [254, 24, 7.5], [358, 18, 6.5], [62, 54, 5],
-    ].map(([cx, cy, r], i) => (
       <path
-        key={`star-${i}`}
-        d={`M${cx} ${cy - r} L${cx + r * 0.28} ${cy - r * 0.28} L${cx + r} ${cy} L${cx + r * 0.28} ${cy + r * 0.28} L${cx} ${cy + r} L${cx - r * 0.28} ${cy + r * 0.28} L${cx - r} ${cy} L${cx - r * 0.28} ${cy - r * 0.28} Z`}
-        fill="#FFF6DA"
+        d="M-8 84 C 42 54, 95 84, 152 62 C 210 40, 268 80, 342 38 C 360 28, 376 16, 386 8 L386 20 C372 30, 356 42, 338 52 C266 92, 208 52, 150 74 C95 94, 42 68, -8 90 Z"
+        fill={`url(#${ivoryId})`}
+        fillOpacity="0.86"
       />
-    ))}
-  </svg>
-);
+      <path
+        d="M-8 87 C 42 59, 95 87, 152 66 C 210 44, 268 83, 342 43 C 362 32, 376 20, 386 13"
+        stroke={`url(#${crimsonId})`}
+        strokeWidth="6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M-8 85 C 42 57, 95 85, 152 64 C 210 42, 268 81, 342 41 C 362 30, 376 18, 386 11"
+        stroke="#F6DC9D"
+        strokeWidth="1.25"
+      />
+
+      {[
+        [34, 69], [68, 71], [108, 75], [148, 64], [188, 54], [228, 60], [268, 64], [308, 53], [346, 37],
+      ].map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="2" fill="#FFF9EC" fillOpacity="0.94" />
+      ))}
+      {[
+        [126, 18, 6], [254, 24, 7.5], [358, 18, 6.5], [62, 54, 5],
+      ].map(([cx, cy, r], i) => (
+        <path
+          key={`star-${i}`}
+          d={`M${cx} ${cy - r} L${cx + r * 0.28} ${cy - r * 0.28} L${cx + r} ${cy} L${cx + r * 0.28} ${cy + r * 0.28} L${cx} ${cy + r} L${cx - r * 0.28} ${cy + r * 0.28} L${cx - r} ${cy} L${cx - r * 0.28} ${cy - r * 0.28} Z`}
+          fill="#FFF6DA"
+        />
+      ))}
+    </svg>
+  );
+});
 
 /* 8. 13-спицевый веер 扇子 (Фото 2) */
 export const GuofengFan = ({ size = 86 }) => (

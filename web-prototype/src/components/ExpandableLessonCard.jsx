@@ -636,14 +636,20 @@ export function useSyncedExpand(expanded, closeDelayMs = 280) {
   const isOpen = Boolean(expanded);
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [visualOpen, setVisualOpen] = useState(isOpen);
+  const shouldRenderRef = useRef(isOpen);
 
   useLayoutEffect(() => {
     if (isOpen) {
+      shouldRenderRef.current = true;
       setShouldRender(true);
       return undefined;
     }
     setVisualOpen(false);
-    const collapseTimer = setTimeout(() => setShouldRender(false), closeDelayMs);
+    if (!shouldRenderRef.current) return undefined;
+    const collapseTimer = setTimeout(() => {
+      shouldRenderRef.current = false;
+      setShouldRender(false);
+    }, closeDelayMs);
     return () => clearTimeout(collapseTimer);
   }, [isOpen, closeDelayMs]);
 

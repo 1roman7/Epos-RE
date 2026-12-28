@@ -1,6 +1,5 @@
-import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildWeekFromOffset, getTodayIso } from './data/eposConstants';
-import { buildBetaPreviewEnvelope } from './data/betaPreviewEnvelope';
 import {
   adaptLiveEposData,
   collectLocalHomeworkHistory,
@@ -8,16 +7,15 @@ import {
   mergeHomeworkHistoryItems,
 } from './data/liveEposAdapter';
 import {
-  computeScheduleLiveState,
   computeWeekOffsetForDate,
   findLessonMatchForFocusTarget,
   parseNotificationTarget,
-  useNowMinutes,
 } from './utils/scheduleState';
 import {
   MAX_HOMEWORK_ATTACHMENTS,
   MAX_HOMEWORK_FILE_BYTES,
   appendDrafts,
+  clearAllDrafts,
   clearDrafts,
   getHomeworkDraftKey,
   getHomeworkDraftSnapshot,
@@ -50,9 +48,10 @@ import {
   PixelProfileView,
 } from './components/PixelViews';
 import Modals from './components/Modals';
-import SplashPreview from './components/SplashPreview';
 import UpdateModal from './components/UpdateModal';
 import { readNewYearThemeEnabled, saveNewYearThemeEnabled } from './components/NewYearTheme';
+
+const SplashPreview = lazy(() => import('./components/SplashPreview'));
 import {
   IconBell,
   IconCalendar,
@@ -301,6 +300,7 @@ export default function App() {
   });
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => Boolean(notificationState.enabled));
 
+  const [todayIso, setTodayIso] = useState(() => getTodayIso());
   const [weekOffset, setWeekOffset] = useState(() => {
     const snap = readViewSnap();
     const w = Number(snap?.weekOffset);
@@ -308,7 +308,7 @@ export default function App() {
   });
   const weeks = useMemo(
     () => [buildWeekFromOffset(weekOffset - 1), buildWeekFromOffset(weekOffset), buildWeekFromOffset(weekOffset + 1)],
-    [weekOffset]
+    [weekOffset, todayIso]
   );
   const currentWeek = weeks[1];
 
@@ -318,14 +318,6 @@ export default function App() {
         const parsed = JSON.parse(nativeBridge.getInitialBootstrapJson());
         return adaptLiveEposData(parsed);
       } catch (_) {}
-    }
-    if (
-      !nativeBridge &&
-      typeof window !== 'undefined' &&
-      (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') &&
-      window.__EPOS_DISABLE_BETA_PREVIEW__ !== true
-    ) {
-      return adaptLiveEposData(buildBetaPreviewEnvelope());
     }
     return adaptLiveEposData({});
   });
@@ -338,8 +330,11 @@ export default function App() {
   });
   const [navTab, setNavTab] = useState(activeTab);
   const [mountedTabs, setMountedTabs] = useState(() => ({ [`${uiStyle}:${activeTab}`]: true }));
-  const [tabTransition, setTabTransition] = useState(() => ({ style: uiStyle, active: activeTab, exiting: null, dir: '' }));
   const tabExitTimerRef = useRef(0);
+  const paneRefs = useRef({});
+  const paneScrollTopsRef = useRef({});
+  const paneRefCallbacksRef = useRef({});
+  const pendingPaneAnimRef = useRef(null);
   const navOrderRef = useRef([]);
   const [parentSignedDates, setParentSignedDates] = useState({});
   const [modal, setModal] = useState(null);
@@ -353,6 +348,10 @@ export default function App() {
   lessonsByDateRef.current = eposState.lessonsByDate;
   const openMarkNotificationRef = useRef(null);
   const clearNotifJumpTarget = useCallback(() => setNotifJumpTarget(null), []);
+  const calendarBackHandlerRef = useRef(null);
+  const registerCalendarBackHandler = useCallback((fn) => {
+    calendarBackHandlerRef.current = typeof fn === 'function' ? fn : null;
+  }, []);
   const [updateState, setUpdateState] = useState(() => {
     if (nativeBridge && typeof nativeBridge.getUpdateStateJson === 'function') {
       try {
@@ -364,7 +363,6 @@ export default function App() {
   const weekOffsetRef = useRef(weekOffset);
   weekOffsetRef.current = weekOffset;
   const expectedWeekKeyRef = useRef(`${currentWeek.fromIso}_${currentWeek.toIso}`);
-  const lastSyncAtRef = useRef(0);
   const lastWeekSyncAtRef = useRef(0);
   const lastMarksSyncAtRef = useRef(0);
   const tabRefreshTimerRef = useRef(0);
@@ -400,12 +398,92 @@ export default function App() {
   updateStateRef.current = updateState;
   const notificationsEnabledRef = useRef(notificationsEnabled);
   notificationsEnabledRef.current = notificationsEnabled;
+  const notificationStateRef = useRef(notificationState);
+  notificationStateRef.current = notificationState;
   const jsErrorCountsRef = useRef(new Map());
   const hwFileInputRef = useRef(null);
   const pendingBrowserPickRef = useRef(null);
   const pendingNativePickRef = useRef(null);
   const betaAttachmentSeqRef = useRef(900000);
   const isMountedRef = useRef(true);
+
+  const getPaneRef = useCallback((key) => {
+    if (!paneRefCallbacksRef.current[key]) {
+      paneRefCallbacksRef.current[key] = (el) => {
+        if (el) {
+          paneRefs.current[key] = el;
+        } else {
+          delete paneRefs.current[key];
+        }
+      };
+    }
+    return paneRefCallbacksRef.current[key];
+  }, []);
+
+  // Keep todayIso rolled over cleanly at midnight (and on foreground wake) without ticking App every 15s
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let timerId = 0;
+    const syncDate = () => {
+      const next = getTodayIso();
+      setTodayIso((prev) => (prev === next ? prev : next));
+    };
+    const scheduleNextMidnight = () => {
+      if (timerId) clearTimeout(timerId);
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2);
+      const delay = Math.max(1000, Math.min(nextMidnight.getTime() - now.getTime(), 86405000));
+      timerId = window.setTimeout(() => {
+        syncDate();
+        scheduleNextMidnight();
+      }, delay);
+    };
+    scheduleNextMidnight();
+    const onVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncDate();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    window.addEventListener('focus', syncDate);
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+      window.removeEventListener('focus', syncDate);
+    };
+  }, []);
+
+  useEffect(() => {
+    expectedWeekKeyRef.current = `${currentWeek.fromIso}_${currentWeek.toIso}`;
+  }, [currentWeek.fromIso, currentWeek.toIso]);
+
+  // Lazy-load browser beta preview dataset ONLY outside Android WebView (keeps Android cold bundle lean)
+  useEffect(() => {
+    if (
+      nativeBridge ||
+      !isBrowserBetaPreview ||
+      typeof window === 'undefined' ||
+      (window.location.hostname !== '127.0.0.1' && window.location.hostname !== 'localhost')
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    import('./data/betaPreviewEnvelope')
+      .then((mod) => {
+        if (cancelled || !isMountedRef.current || typeof mod?.buildBetaPreviewEnvelope !== 'function') return;
+        const adapted = adaptLiveEposData(mod.buildBetaPreviewEnvelope());
+        lastEposSigRef.current = getEposStateSignature(adapted) || null;
+        setEposState(adapted);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeBridge, isBrowserBetaPreview]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -433,9 +511,9 @@ export default function App() {
       } catch (_) {}
     }
     return {
-      appVersionName: '1.6.0-v31',
-      appVersionCode: 31,
-      hotUiVersion: 31,
+      appVersionName: '1.6.0-v32',
+      appVersionCode: 32,
+      hotUiVersion: 32,
       reportsEnabled: false,
       uiStyle: 'pixel',
       androidVersion: '',
@@ -451,8 +529,8 @@ export default function App() {
   const deviceInfo = useMemo(
     () => ({
       ...baseDeviceInfo,
-      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v31',
-      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 31),
+      appVersionName: baseDeviceInfo.appVersionName || updateState?.currentVersionName || '1.6.0-v32',
+      hotUiVersion: Number(updateState?.activeHotUiVersion || baseDeviceInfo.hotUiVersion || 32),
       reportsEnabled: Boolean(baseDeviceInfo.reportsEnabled),
       uiStyle,
     }),
@@ -518,23 +596,38 @@ export default function App() {
       const fetchedFrom = String(envelope?.liveData?.fetchedWeekFrom || '').trim();
       const fetchedTo = String(envelope?.liveData?.fetchedWeekTo || '').trim();
       const fetchMode = String(envelope?.liveData?.fetchMode || '').trim();
+      const isMarksQuick = fetchMode === 'marks_quick';
       const respWeekKey = fetchedFrom && fetchedTo ? `${fetchedFrom}_${fetchedTo}` : '';
       const matchesExpectedWeek = !respWeekKey || respWeekKey === expectedWeekKeyRef.current;
 
-      if (matchesExpectedWeek) {
+      if (!isMarksQuick && matchesExpectedWeek) {
         setIsSyncing(false);
-      }
-      lastSyncAtRef.current = now;
-      lastMarksSyncAtRef.current = now;
-      if (fetchMode !== 'marks_quick' && matchesExpectedWeek) {
         lastWeekSyncAtRef.current = now;
       }
+      lastMarksSyncAtRef.current = now;
       const wasManual = manualRefreshRef.current;
-      if (matchesExpectedWeek) {
+      if (!isMarksQuick && matchesExpectedWeek) {
         manualRefreshRef.current = false;
       }
       if (!envelope) return;
       const adapted = adaptLiveEposData(envelope);
+      if (respWeekKey && !matchesExpectedWeek) {
+        // Stale week response: preserve active week's lessons/homeworks while merging non-week metadata
+        const cur = eposStateRef.current;
+        const merged = {
+          ...adapted,
+          lessonsByDate: cur.lessonsByDate,
+          studentHomeworksRaw: cur.studentHomeworksRaw,
+        };
+        const mergedSig = getEposStateSignature(merged);
+        if (!mergedSig || mergedSig !== lastEposSigRef.current) {
+          lastEposSigRef.current = mergedSig || null;
+          startTransition(() => {
+            setEposState(merged);
+          });
+        }
+        return;
+      }
       const nextSig = getEposStateSignature(adapted);
       if (!nextSig || nextSig !== lastEposSigRef.current) {
         lastEposSigRef.current = nextSig || null;
@@ -653,13 +746,13 @@ export default function App() {
       }
     };
     window.__eposHomeworkDraftsPicked = (rawPayload) => {
+      const pending = pendingNativePickRef.current;
+      pendingNativePickRef.current = null;
       if (!rawPayload) return;
       try {
         const payload = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
         if (!payload || typeof payload !== 'object') return;
-        const targetKey = String(
-          payload.targetKey || pendingNativePickRef.current?.targetKey || ''
-        ).trim();
+        const targetKey = String(payload.targetKey || pending?.targetKey || '').trim();
         if (!targetKey) return;
         const incoming = Array.isArray(payload.drafts) ? payload.drafts : [];
         if (incoming.length === 0) return;
@@ -669,7 +762,7 @@ export default function App() {
           : 0;
         const maxAddable = matchedHw
           ? Math.max(0, MAX_HOMEWORK_ATTACHMENTS - existingCount)
-          : (pendingNativePickRef.current?.maxAddable ?? MAX_HOMEWORK_ATTACHMENTS);
+          : (pending?.maxAddable ?? MAX_HOMEWORK_ATTACHMENTS);
         const res = appendDrafts(targetKey, incoming, maxAddable);
         if (res.truncatedCount > 0) {
           showToast('Можно прикрепить максимум 10 файлов к заданию');
@@ -698,14 +791,18 @@ export default function App() {
       }
       const curUpdate = updateStateRef.current;
       if (curUpdate?.apkUpdateAvailable && !curUpdate?.dismissedThisLaunch) {
-        const busy = curUpdate.downloadState === 'downloading' || curUpdate.downloadState === 'verifying';
+        const dlState = String(curUpdate.downloadState || curUpdate.state || 'idle').toLowerCase();
+        const busy = dlState === 'downloading' || dlState === 'verifying';
         if (!busy) {
           setUpdateState((prev) => (prev ? { ...prev, dismissedThisLaunch: true } : prev));
           if (nativeBridge && typeof nativeBridge.skipApkUpdate === 'function') {
             try { nativeBridge.skipApkUpdate(); } catch (_) {}
           }
-          return true;
         }
+        return true;
+      }
+      if (calendarBackHandlerRef.current?.()) {
+        return true;
       }
       if (activeTabRef.current !== 'diary') {
         switchTabImmediateRef.current?.('diary');
@@ -847,16 +944,11 @@ export default function App() {
     const prevTab = activeTabRef.current;
     const style = uiStyleRef.current;
     if (prevTab !== 'diary') {
-      if (tabExitTimerRef.current) {
-        clearTimeout(tabExitTimerRef.current);
-        tabExitTimerRef.current = 0;
-      }
+      const prevKey = `${style}:${prevTab}`;
+      const prevPane = paneRefs.current[prevKey];
+      if (prevPane) paneScrollTopsRef.current[prevKey] = prevPane.scrollTop;
+      pendingPaneAnimRef.current = { style, prevTab, nextTab: 'diary', dir: 'prev' };
       setMountedTabs((prev) => (prev[`${style}:diary`] ? prev : { ...prev, [`${style}:diary`]: true }));
-      setTabTransition({ style, active: 'diary', exiting: prevTab, dir: 'prev' });
-      tabExitTimerRef.current = setTimeout(() => {
-        tabExitTimerRef.current = 0;
-        setTabTransition((prev) => (prev.exiting || prev.dir ? { ...prev, exiting: null, dir: '' } : prev));
-      }, 320);
     }
     setNavTab('diary');
     setActiveTab('diary');
@@ -903,21 +995,20 @@ export default function App() {
       ? (currIdx > prevIdx ? 'next' : 'prev')
       : 'next';
 
+    const prevKey = `${style}:${prevTab}`;
+    const prevPane = paneRefs.current[prevKey];
+    if (prevPane) {
+      paneScrollTopsRef.current[prevKey] = prevPane.scrollTop;
+    }
+    pendingPaneAnimRef.current = { style, prevTab, nextTab: tabId, dir };
+
     activeTabRef.current = tabId;
     persistViewSnap(tabId, weekOffsetRef.current);
-    if (tabExitTimerRef.current) {
-      clearTimeout(tabExitTimerRef.current);
-      tabExitTimerRef.current = 0;
-    }
-    // Single batched update: mount target if needed, crossfade old & new panes, launch droplet.
+    // Single batched commit: mount target if needed, flip active pane, launch droplet.
+    // Exiting/entering pane classes are toggled via direct DOM classList in useLayoutEffect (zero 2nd React commit!).
     setMountedTabs((prev) => (prev[`${style}:${tabId}`] ? prev : { ...prev, [`${style}:${tabId}`]: true }));
-    setTabTransition({ style, active: tabId, exiting: prevTab, dir });
     setNavTab(tabId);
     setActiveTab(tabId);
-    tabExitTimerRef.current = setTimeout(() => {
-      tabExitTimerRef.current = 0;
-      setTabTransition((prev) => (prev.exiting || prev.dir ? { ...prev, exiting: null, dir: '' } : prev));
-    }, 320);
 
     if (tabRefreshTimerRef.current) {
       clearTimeout(tabRefreshTimerRef.current);
@@ -936,6 +1027,62 @@ export default function App() {
       }
     }
   }, [silentRefreshTab]);
+
+  // Direct DOM pane transitions + scrollTop restoration before paint (eliminates 320ms 2nd React commit)
+  useLayoutEffect(() => {
+    if (tabExitTimerRef.current) {
+      clearTimeout(tabExitTimerRef.current);
+      tabExitTimerRef.current = 0;
+    }
+    const allPanes = paneRefs.current;
+    Object.values(allPanes).forEach((el) => {
+      el?.classList.remove('is-entering-next', 'is-entering-prev', 'is-exiting-next', 'is-exiting-prev');
+    });
+
+    const restoreScrollInstant = (el, top) => {
+      if (!el || typeof top !== 'number' || top < 0 || el.scrollTop === top) return;
+      if (typeof el.scrollTo === 'function') {
+        try {
+          el.scrollTo({ top, behavior: 'instant' });
+          return;
+        } catch (_) {}
+      }
+      el.scrollTop = top;
+    };
+
+    const activeKey = `${uiStyle}:${activeTab}`;
+    const nextPane = allPanes[activeKey];
+    restoreScrollInstant(nextPane, paneScrollTopsRef.current[activeKey]);
+
+    const anim = pendingPaneAnimRef.current;
+    pendingPaneAnimRef.current = null;
+    if (
+      !anim ||
+      anim.style !== uiStyle ||
+      anim.nextTab !== activeTab ||
+      !anim.prevTab ||
+      anim.prevTab === activeTab ||
+      !anim.dir
+    ) {
+      return undefined;
+    }
+
+    const prevKey = `${anim.style}:${anim.prevTab}`;
+    const prevPane = allPanes[prevKey];
+    if (nextPane) {
+      nextPane.classList.add(`is-entering-${anim.dir}`);
+    }
+    if (prevPane) {
+      prevPane.classList.add(`is-exiting-${anim.dir}`);
+      restoreScrollInstant(prevPane, paneScrollTopsRef.current[prevKey]);
+    }
+    tabExitTimerRef.current = setTimeout(() => {
+      tabExitTimerRef.current = 0;
+      nextPane?.classList.remove('is-entering-next', 'is-entering-prev');
+      prevPane?.classList.remove('is-exiting-next', 'is-exiting-prev');
+    }, 300);
+    return undefined;
+  }, [activeTab, uiStyle]);
 
   const switchTabImmediateRef = useRef(handleChangeTab);
   switchTabImmediateRef.current = handleChangeTab;
@@ -963,15 +1110,15 @@ export default function App() {
     triggerRefresh(nextOffset, true);
   }, [triggerRefresh]);
 
-  const handleSelectStyle = (styleId) => {
+  const handleSelectStyle = useCallback((styleId) => {
     if (VALID_STYLES.has(styleId)) {
+      pendingPaneAnimRef.current = null;
       if (tabExitTimerRef.current) {
         clearTimeout(tabExitTimerRef.current);
         tabExitTimerRef.current = 0;
       }
       startTransition(() => {
         setMountedTabs((prev) => (prev[`${styleId}:${activeTabRef.current}`] ? prev : { ...prev, [`${styleId}:${activeTabRef.current}`]: true }));
-        setTabTransition({ style: styleId, active: activeTabRef.current, exiting: null, dir: '' });
         setUiStyle(styleId);
       });
       try {
@@ -986,9 +1133,9 @@ export default function App() {
       };
       showToast(names[styleId]);
     }
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleChangeThemeMode = (mode) => {
+  const handleChangeThemeMode = useCallback((mode) => {
     const next = mode === 'dark' || mode === 'light' || mode === 'auto' ? mode : 'auto';
     startTransition(() => {
       setThemeMode(next);
@@ -997,21 +1144,21 @@ export default function App() {
       try {
         nativeBridge.saveThemeMode(next);
         if (typeof nativeBridge.setSystemBarStyle === 'function') {
-          nativeBridge.setSystemBarStyle(uiStyle, activeTab, '');
+          nativeBridge.setSystemBarStyle(uiStyleRef.current, activeTabRef.current, '');
         }
       } catch (_) {}
     }
     const labels = { auto: 'Тема: Авто (система)', dark: 'Включена тёмная тема', light: 'Включена светлая тема' };
     showToast(labels[next]);
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleChangePixelSeed = (seed) => {
+  const handleChangePixelSeed = useCallback((seed) => {
     setPixelSeed(seed);
     if (nativeBridge && typeof nativeBridge.savePixelSeed === 'function') {
       try { nativeBridge.savePixelSeed(seed); } catch (_) {}
     }
     showToast('Палитра Material You обновлена');
-  };
+  }, [nativeBridge, showToast]);
 
   const handleToggleNewYearTheme = useCallback((next) => {
     const enabled = Boolean(next);
@@ -1044,11 +1191,11 @@ export default function App() {
     }
   }, [nativeBridge, showToast]);
 
-  const handleToggleNotifications = (enabled) => {
+  const handleToggleNotifications = useCallback((enabled) => {
     const next = Boolean(enabled);
     if (
       next &&
-      notificationState?.systemGranted === false &&
+      notificationStateRef.current?.systemGranted === false &&
       nativeBridge &&
       typeof nativeBridge.requestNotificationPermission === 'function'
     ) {
@@ -1069,39 +1216,61 @@ export default function App() {
       try { nativeBridge.setNotificationsEnabled(next); } catch (_) {}
     }
     showToast(next ? 'Уведомления о новых оценках включены' : 'Уведомления о новых оценках отключены');
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleTestNotification = () => {
+  const handleTestNotification = useCallback(() => {
     if (nativeBridge && typeof nativeBridge.testMarkNotification === 'function') {
       try { nativeBridge.testMarkNotification(); } catch (_) {}
     } else {
       showToast('Системные уведомления работают в Android-приложении');
     }
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleChangeGradeScale = (scale) => {
+  const handleChangeGradeScale = useCallback((scale) => {
     setGradeScale(scale);
     if (nativeBridge && typeof nativeBridge.saveScale === 'function') {
       try { nativeBridge.saveScale(scale); } catch (_) {}
     }
     showToast('Шкала оценивания обновлена');
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleSelectProfile = (studentId) => {
+  const handleSelectProfile = useCallback((studentId) => {
+    clearAllDrafts();
+    hwHistoryReqRef.current = { requestId: 0, subjectId: 0, subjectName: '' };
+    setNotifJumpTarget(null);
     if (nativeBridge && typeof nativeBridge.selectStudentProfile === 'function') {
+      const w = buildWeekFromOffset(weekOffsetRef.current);
+      expectedWeekKeyRef.current = `${w.fromIso}_${w.toIso}`;
       setIsSyncing(true);
-      nativeBridge.selectStudentProfile(Number(studentId), currentWeek.fromIso, currentWeek.toIso);
+      try {
+        nativeBridge.selectStudentProfile(Number(studentId), w.fromIso, w.toIso);
+        showToast('Дневник переключён');
+      } catch (_) {
+        setIsSyncing(false);
+        showToast('Не удалось переключить дневник');
+      }
+    } else {
+      showToast('Переключение дневника доступно в Android-приложении');
     }
-    showToast('Дневник переключён');
-  };
+  }, [nativeBridge, showToast]);
 
   const handleToggleHomeworkDone = useCallback((_dateIso, _lessonId, hw) => {
-    if (!hw?.id) return;
+    const hwId = toSafePositiveLong(hw?.id);
+    if (!hwId) {
+      showToast('Нельзя изменить статус этого задания');
+      return;
+    }
     const w = buildWeekFromOffset(weekOffsetRef.current);
     if (nativeBridge && typeof nativeBridge.setHomeworkReady === 'function') {
-      nativeBridge.setHomeworkReady(Number(hw.id), !hw.done, w.fromIso, w.toIso);
+      try {
+        nativeBridge.setHomeworkReady(hwId, !hw.done, w.fromIso, w.toIso);
+        showToast(!hw.done ? 'Задание отмечено выполненным' : 'Отметка о выполнении снята');
+      } catch (_) {
+        showToast('Не удалось обновить статус задания');
+      }
+    } else {
+      showToast('Отметка выполнения доступна в Android-приложении');
     }
-    showToast(!hw.done ? 'Задание отмечено выполненным' : 'Отметка о выполнении снята');
   }, [nativeBridge, showToast]);
 
   const handleAddHomeworkComment = useCallback((hw, text) => {
@@ -1132,28 +1301,34 @@ export default function App() {
 
     if (nativeBridge) {
       pendingNativePickRef.current = { targetKey, maxAddable };
-      if (typeof nativeBridge.pickHomeworkDrafts === 'function') {
-        nativeBridge.pickHomeworkDrafts(
-          targetKey,
-          toSafePositiveLong(hw.id),
-          toSafePositiveLong(hw.homeworkEntryId),
-          toSafePositiveLong(hw.homeworkId),
-          JSON.stringify(existingIds),
-          stagedCount
-        );
-      } else if (typeof nativeBridge.pickHomeworkAttachment === 'function') {
-        const w = buildWeekFromOffset(weekOffsetRef.current);
-        nativeBridge.pickHomeworkAttachment(
-          toSafePositiveLong(hw.id),
-          toSafePositiveLong(hw.homeworkEntryId),
-          toSafePositiveLong(hw.homeworkId),
-          JSON.stringify(existingIds),
-          hw.comment || '',
-          w.fromIso,
-          w.toIso
-        );
-      } else {
-        showToast('Загрузка файлов доступна в Android-приложении');
+      try {
+        if (typeof nativeBridge.pickHomeworkDrafts === 'function') {
+          nativeBridge.pickHomeworkDrafts(
+            targetKey,
+            toSafePositiveLong(hw.id),
+            toSafePositiveLong(hw.homeworkEntryId),
+            toSafePositiveLong(hw.homeworkId),
+            JSON.stringify(existingIds),
+            stagedCount
+          );
+        } else if (typeof nativeBridge.pickHomeworkAttachment === 'function') {
+          const w = buildWeekFromOffset(weekOffsetRef.current);
+          nativeBridge.pickHomeworkAttachment(
+            toSafePositiveLong(hw.id),
+            toSafePositiveLong(hw.homeworkEntryId),
+            toSafePositiveLong(hw.homeworkId),
+            JSON.stringify(existingIds),
+            hw.comment || '',
+            w.fromIso,
+            w.toIso
+          );
+        } else {
+          pendingNativePickRef.current = null;
+          showToast('Загрузка файлов доступна в Android-приложении');
+        }
+      } catch (_) {
+        pendingNativePickRef.current = null;
+        showToast('Не удалось открыть выбор файлов');
       }
       return;
     }
@@ -1163,18 +1338,21 @@ export default function App() {
       hwFileInputRef.current.value = '';
       hwFileInputRef.current.click();
     } else {
+      pendingBrowserPickRef.current = null;
       showToast('Не удалось открыть выбор файлов');
     }
   }, [nativeBridge, showToast]);
 
   const handleBrowserFilesSelected = useCallback((e) => {
+    const pending = pendingBrowserPickRef.current;
+    pendingBrowserPickRef.current = null;
     const inputEl = e.target;
     const files = Array.from(inputEl?.files || []);
     if (inputEl) inputEl.value = '';
     if (files.length === 0) return;
 
-    let targetHw = pendingBrowserPickRef.current?.hw || null;
-    let targetKey = pendingBrowserPickRef.current?.targetKey || '';
+    let targetHw = pending?.hw || null;
+    let targetKey = pending?.targetKey || '';
 
     if (!targetKey && modalRef.current?.type === 'lesson' && modalRef.current?.lesson?.homework) {
       targetHw = modalRef.current.lesson.homework;
@@ -1437,40 +1615,63 @@ export default function App() {
   }, [nativeBridge]);
 
   const handleSignAwareJournal = useCallback((weekFrom, weekTo) => {
-    setParentSignedDates((prev) => ({ ...prev, [weekFrom]: true }));
+    const sid = Number(eposStateRef.current.activeProfile?.studentProfileId || eposStateRef.current.activeProfile?.id || 0);
+    setParentSignedDates((prev) => ({ ...prev, [`${sid}_${weekFrom}`]: true }));
     if (nativeBridge && typeof nativeBridge.signAwareJournal === 'function') {
-      nativeBridge.signAwareJournal(weekFrom, weekTo, Number(eposStateRef.current.activeProfile.studentProfileId || 0));
+      try {
+        nativeBridge.signAwareJournal(weekFrom, weekTo, sid);
+      } catch (_) {
+        showToast('Не удалось подписать дневник');
+        return;
+      }
     }
     showToast('Дневник отмечен как просмотренный');
   }, [nativeBridge, showToast]);
 
-  const handleSaveAbsence = (dateIso, reasonId, description) => {
-    if (nativeBridge && typeof nativeBridge.createAbsenceNotification === 'function') {
+  const handleSaveAbsence = useCallback((dateIso, reasonId, description) => {
+    if (!nativeBridge || typeof nativeBridge.createAbsenceNotification !== 'function') {
+      showToast('Отправка уведомлений об отсутствии доступна в Android-приложении');
+      return;
+    }
+    const w = buildWeekFromOffset(weekOffsetRef.current);
+    const sid = Number(eposStateRef.current.activeProfile?.studentProfileId || 0);
+    try {
       nativeBridge.createAbsenceNotification(
         dateIso,
-        Number(eposState.activeProfile.studentProfileId || 0),
+        sid,
         Number(reasonId || 1),
         description || '',
-        currentWeek.fromIso,
-        currentWeek.toIso
+        w.fromIso,
+        w.toIso
       );
+      showToast('Уведомление об отсутствии отправлено');
+    } catch (_) {
+      showToast('Не удалось отправить уведомление об отсутствии');
     }
-    showToast('Уведомление об отсутствии отправлено');
-  };
+  }, [nativeBridge, showToast]);
 
-  const handleDeleteAbsence = (notifId) => {
-    if (nativeBridge && typeof nativeBridge.deleteAbsenceNotification === 'function') {
-      nativeBridge.deleteAbsenceNotification(Number(notifId), currentWeek.fromIso, currentWeek.toIso);
+  const handleDeleteAbsence = useCallback((notifId) => {
+    if (!nativeBridge || typeof nativeBridge.deleteAbsenceNotification !== 'function') {
+      showToast('Удаление уведомлений доступно в Android-приложении');
+      return;
     }
-    showToast('Уведомление удалено');
-  };
+    const w = buildWeekFromOffset(weekOffsetRef.current);
+    try {
+      nativeBridge.deleteAbsenceNotification(Number(notifId), w.fromIso, w.toIso);
+      showToast('Уведомление удалено');
+    } catch (_) {
+      showToast('Не удалось удалить уведомление');
+    }
+  }, [nativeBridge, showToast]);
 
   const handleOpenUrl = useCallback((url) => {
     if (!url) return;
     if (nativeBridge && typeof nativeBridge.openUrl === 'function') {
-      nativeBridge.openUrl(url);
+      try {
+        nativeBridge.openUrl(url);
+      } catch (_) {}
     } else {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }, [nativeBridge]);
 
@@ -1504,7 +1705,7 @@ export default function App() {
     showToast(`${subj}: «${g.val}» от ${g.date} (${g.form})`);
   }, [showToast]);
 
-  const handleCheckUpdates = () => {
+  const handleCheckUpdates = useCallback(() => {
     if (nativeBridge && typeof nativeBridge.checkUpdatesManual === 'function') {
       try {
         nativeBridge.checkUpdatesManual();
@@ -1518,7 +1719,7 @@ export default function App() {
     } else {
       showToast('Проверка обновлений работает в Android-приложении');
     }
-  };
+  }, [nativeBridge, showToast]);
 
   const handleResetBugReportError = useCallback(() => {
     setBugReportState((prev) => (prev.error ? { ...prev, error: '' } : prev));
@@ -1543,8 +1744,8 @@ export default function App() {
         nativeBridge.submitBugReport(
           JSON.stringify({
             ...(reportPayload && typeof reportPayload === 'object' ? reportPayload : {}),
-            uiStyle,
-            activeTab,
+            uiStyle: uiStyleRef.current,
+            activeTab: activeTabRef.current,
           })
         );
       } catch (_) {
@@ -1555,16 +1756,69 @@ export default function App() {
         }));
       }
     },
-    [nativeBridge, uiStyle, activeTab]
+    [nativeBridge]
   );
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     if (nativeBridge && typeof nativeBridge.logout === 'function') {
-      nativeBridge.logout();
+      try {
+        nativeBridge.logout();
+      } catch (_) {}
     } else {
       showToast('Выход доступен в Android-приложении');
     }
-  };
+  }, [nativeBridge, showToast]);
+
+  const handleCloseModal = useCallback(() => {
+    setModal(null);
+    handleResetBugReportError();
+  }, [handleResetBugReportError]);
+
+  const handleModalToggleHomeworkDone = useCallback((iso, id) => {
+    const lesson = (eposStateRef.current.lessonsByDate[iso] || []).find((x) => x.id === id);
+    if (lesson?.homework) handleToggleHomeworkDone(iso, id, lesson.homework);
+  }, [handleToggleHomeworkDone]);
+
+  const handleMarkNewsRead = useCallback((newsId) => {
+    setEposState((prev) => ({
+      ...prev,
+      news: prev.news.map((n) => (n.id === newsId ? { ...n, unread: false } : n)),
+    }));
+  }, []);
+
+  const handleMarkAllNewsRead = useCallback(() => {
+    setEposState((prev) => ({
+      ...prev,
+      news: prev.news.map((n) => (n.unread ? { ...n, unread: false } : n)),
+    }));
+  }, []);
+
+  const handleSendChatMessage = useCallback(() => {
+    showToast('Отправка сообщений доступна на портале ЭПОС');
+  }, [showToast]);
+
+  const handleUpdateInstall = useCallback(() => {
+    if (nativeBridge && typeof nativeBridge.startApkUpdate === 'function') {
+      try { nativeBridge.startApkUpdate(); } catch (_) {}
+    }
+  }, [nativeBridge]);
+
+  const handleUpdateSkip = useCallback(() => {
+    setUpdateState((prev) => (prev ? { ...prev, dismissedThisLaunch: true } : prev));
+    if (nativeBridge && typeof nativeBridge.skipApkUpdate === 'function') {
+      try { nativeBridge.skipApkUpdate(); } catch (_) {}
+    }
+  }, [nativeBridge]);
+
+  const handleUpdateRetryInstall = useCallback(() => {
+    if (nativeBridge && typeof nativeBridge.retryApkInstall === 'function') {
+      try { nativeBridge.retryApkInstall(); } catch (_) {}
+    }
+  }, [nativeBridge]);
+
+  const handleCloseSplashPreview = useCallback(() => {
+    setSplashPreviewOpen(false);
+  }, []);
 
   const activeProfile = eposState.activeProfile;
   const isTeacher = activeProfile.role === 'teacher';
@@ -1669,7 +1923,9 @@ export default function App() {
         }
       } catch (_) {}
     }
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return () => { cleanupReady?.(); };
+    }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onMq = (e) => {
       if (nativeBridge && typeof nativeBridge.getSystemDarkMode === 'function') {
@@ -1791,11 +2047,23 @@ export default function App() {
 
   navOrderRef.current = navItems.map((it) => it.id);
 
+  // Clamp activeTab back to 'diary' if role switches (e.g., student <-> teacher) remove current tab
+  useEffect(() => {
+    if (!navItems.some((it) => it.id === activeTabRef.current)) {
+      activeTabRef.current = 'diary';
+      setNavTab('diary');
+      setActiveTab('diary');
+      persistViewSnap('diary', weekOffsetRef.current);
+    }
+  }, [navItems]);
+
   // Idle pre-warming AFTER cold-launch splash finishes so even the very first tap
-  // to Profile / Marks / Calendar / Library is instantaneous with 0ms mount hitch.
+  // to Profile / Marks / Calendar / Library (or Journal for teachers) is instantaneous with 0ms mount hitch.
   useEffect(() => {
     const styleKey = uiStyle;
-    const order = ['profile', 'marks', 'attendance', 'library'];
+    const order = isTeacher
+      ? ['profile', 'journal', 'library']
+      : ['profile', 'marks', 'attendance', 'library'];
     let cancelled = false;
     let stepTimer = 0;
     let idleId = 0;
@@ -1841,22 +2109,10 @@ export default function App() {
       cancelled = true;
       clearTimers();
     };
-  }, [uiStyle]);
+  }, [uiStyle, isTeacher]);
 
-  const paneClass = (styleKey, tabId) => {
-    const base = `epos-tab-pane ${styleKey === 'pixel' ? 'px-scroll' : 'gf-scroll'}`;
-    const isSameStyle = tabTransition.style === styleKey;
-    if (activeTab === tabId) {
-      if (isSameStyle && tabTransition.active === tabId && tabTransition.dir) {
-        return `${base} is-active is-entering-${tabTransition.dir}`;
-      }
-      return `${base} is-active`;
-    }
-    if (isSameStyle && tabTransition.exiting === tabId && tabTransition.dir) {
-      return `${base} is-exiting-${tabTransition.dir}`;
-    }
-    return base;
-  };
+  const paneClass = (styleKey, tabId) =>
+    `epos-tab-pane ${styleKey === 'pixel' ? 'px-scroll' : 'gf-scroll'}${activeTab === tabId ? ' is-active' : ''}`;
 
   const handleOpenModalType = useCallback((type) => {
     setModal({ type });
@@ -1874,13 +2130,19 @@ export default function App() {
     setModal({ type: 'notifications' });
   }, []);
 
-  const nowMinutes = useNowMinutes(15000);
-  const todayIso = getTodayIso();
+  const activeStudentId = activeProfile?.studentProfileId || activeProfile?.id || 0;
+  const mergedParentSignedDates = useMemo(() => {
+    const merged = { ...(eposState.parentSignedDates || {}) };
+    const prefix = `${activeStudentId}_`;
+    Object.keys(parentSignedDates).forEach((k) => {
+      if (k.startsWith(prefix) && parentSignedDates[k]) {
+        merged[k.slice(prefix.length)] = true;
+      }
+    });
+    return merged;
+  }, [eposState.parentSignedDates, parentSignedDates, activeStudentId]);
+
   const todayLessons = eposState.lessonsByDate[todayIso] || EMPTY_LESSONS;
-  const todayLiveState = useMemo(
-    () => computeScheduleLiveState(todayLessons, nowMinutes, true, Boolean(activeProfile?.isSpo)),
-    [todayLessons, nowMinutes, activeProfile?.isSpo]
-  );
 
   const resolvedModal = useMemo(() => {
     if (!modal || modal.type !== 'lesson' || !modal.lesson) return modal;
@@ -1909,8 +2171,8 @@ export default function App() {
           <PixelHeaderBar
             pageTitle={pageTitleMap[activeTab]}
             activeProfile={activeProfile}
-            currentLesson={todayLiveState.currentLesson}
-            liveState={todayLiveState}
+            todayLessons={todayLessons}
+            isSpo={Boolean(activeProfile?.isSpo)}
             isSyncing={isSyncing}
             totalUnread={totalUnread}
             onOpenNotifications={handleOpenNotifications}
@@ -1937,7 +2199,7 @@ export default function App() {
               aria-label="Уведомления"
             >
               <IconBell size={17} />
-              {totalUnread > 0 && <span className="gf-badge-seal">{totalUnread}</span>}
+              {totalUnread > 0 && <span className="gf-crimson-seal-count">{totalUnread}</span>}
             </button>
           </header>
         )}
@@ -1949,6 +2211,7 @@ export default function App() {
               {(mountedTabs['pixel:diary'] || activeTab === 'diary') && (
                 <div
                   key="px-diary"
+                  ref={getPaneRef('pixel:diary')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'diary' || undefined}
                   className={paneClass('pixel', 'diary')}
@@ -1968,12 +2231,11 @@ export default function App() {
                     onOpenHomeworkHistory={handleOpenHomeworkHistory}
                     onOpenUrl={handleOpenUrl}
                     onOpenGradeToast={handleDiaryGradeToast}
-                    parentSignedDates={parentSignedDates}
+                    parentSignedDates={mergedParentSignedDates}
                     onSignAwareJournal={handleSignAwareJournal}
                     isSyncing={isSyncing}
                     onRefresh={handleRefreshCurrentWeek}
                     isSpo={Boolean(activeProfile?.isSpo)}
-                    nowMinutes={nowMinutes}
                     focusTarget={notifJumpTarget}
                     onClearFocusTarget={clearNotifJumpTarget}
                     newYearTheme={newYearTheme}
@@ -1984,11 +2246,13 @@ export default function App() {
               {(mountedTabs['pixel:marks'] || activeTab === 'marks') && (
                 <div
                   key="px-marks"
+                  ref={getPaneRef('pixel:marks')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'marks' || undefined}
                   className={paneClass('pixel', 'marks')}
                 >
                   <PixelMarksView
+                    studentId={activeProfile?.id || ''}
                     marksByPeriod={eposState.marksByPeriod}
                     finalMarks={eposState.finalMarks}
                     gradeScale={gradeScale}
@@ -1999,6 +2263,7 @@ export default function App() {
               {(mountedTabs['pixel:attendance'] || activeTab === 'attendance') && (
                 <div
                   key="px-attendance"
+                  ref={getPaneRef('pixel:attendance')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'attendance' || undefined}
                   className={paneClass('pixel', 'attendance')}
@@ -2008,12 +2273,14 @@ export default function App() {
                     attendanceReasons={eposState.attendanceReasons}
                     onSaveAbsence={handleSaveAbsence}
                     onDeleteAbsence={handleDeleteAbsence}
+                    onRegisterBackHandler={registerCalendarBackHandler}
                   />
                 </div>
               )}
               {(mountedTabs['pixel:library'] || activeTab === 'library') && (
                 <div
                   key="px-library"
+                  ref={getPaneRef('pixel:library')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'library' || undefined}
                   className={paneClass('pixel', 'library')}
@@ -2024,16 +2291,18 @@ export default function App() {
               {(mountedTabs['pixel:journal'] || activeTab === 'journal') && (
                 <div
                   key="px-journal"
+                  ref={getPaneRef('pixel:journal')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'journal' || undefined}
                   className={paneClass('pixel', 'journal')}
                 >
-                  <PixelJournalView onShowToast={showToast} />
+                  <PixelJournalView onShowToast={showToast} onOpenUrl={handleOpenUrl} />
                 </div>
               )}
               {(mountedTabs['pixel:profile'] || activeTab === 'profile') && (
                 <div
                   key="px-profile"
+                  ref={getPaneRef('pixel:profile')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'profile' || undefined}
                   className={paneClass('pixel', 'profile')}
@@ -2075,6 +2344,7 @@ export default function App() {
               {(mountedTabs['guofeng:diary'] || activeTab === 'diary') && (
                 <div
                   key="gf-diary"
+                  ref={getPaneRef('guofeng:diary')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'diary' || undefined}
                   className={paneClass('guofeng', 'diary')}
@@ -2094,12 +2364,11 @@ export default function App() {
                     onOpenHomeworkHistory={handleOpenHomeworkHistory}
                     onOpenUrl={handleOpenUrl}
                     onOpenGradeToast={handleDiaryGradeToast}
-                    parentSignedDates={parentSignedDates}
+                    parentSignedDates={mergedParentSignedDates}
                     onSignAwareJournal={handleSignAwareJournal}
                     isSyncing={isSyncing}
                     onRefresh={handleRefreshCurrentWeek}
                     isSpo={Boolean(activeProfile?.isSpo)}
-                    nowMinutes={nowMinutes}
                     focusTarget={notifJumpTarget}
                     onClearFocusTarget={clearNotifJumpTarget}
                     newYearTheme={newYearTheme}
@@ -2110,11 +2379,13 @@ export default function App() {
               {(mountedTabs['guofeng:marks'] || activeTab === 'marks') && (
                 <div
                   key="gf-marks"
+                  ref={getPaneRef('guofeng:marks')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'marks' || undefined}
                   className={paneClass('guofeng', 'marks')}
                 >
                   <GuofengMarksView
+                    studentId={activeProfile?.id || ''}
                     marksByPeriod={eposState.marksByPeriod}
                     finalMarks={eposState.finalMarks}
                     gradeScale={gradeScale}
@@ -2125,6 +2396,7 @@ export default function App() {
               {(mountedTabs['guofeng:attendance'] || activeTab === 'attendance') && (
                 <div
                   key="gf-attendance"
+                  ref={getPaneRef('guofeng:attendance')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'attendance' || undefined}
                   className={paneClass('guofeng', 'attendance')}
@@ -2140,6 +2412,7 @@ export default function App() {
               {(mountedTabs['guofeng:library'] || activeTab === 'library') && (
                 <div
                   key="gf-library"
+                  ref={getPaneRef('guofeng:library')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'library' || undefined}
                   className={paneClass('guofeng', 'library')}
@@ -2150,16 +2423,18 @@ export default function App() {
               {(mountedTabs['guofeng:journal'] || activeTab === 'journal') && (
                 <div
                   key="gf-journal"
+                  ref={getPaneRef('guofeng:journal')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'journal' || undefined}
                   className={paneClass('guofeng', 'journal')}
                 >
-                  <GuofengJournalView onShowToast={showToast} />
+                  <GuofengJournalView onShowToast={showToast} onOpenUrl={handleOpenUrl} />
                 </div>
               )}
               {(mountedTabs['guofeng:profile'] || activeTab === 'profile') && (
                 <div
                   key="gf-profile"
+                  ref={getPaneRef('guofeng:profile')}
                   role="tabpanel"
                   aria-hidden={activeTab !== 'profile' || undefined}
                   className={paneClass('guofeng', 'profile')}
@@ -2207,10 +2482,7 @@ export default function App() {
 
         <Modals
           modal={resolvedModal}
-          onClose={() => {
-            setModal(null);
-            handleResetBugReportError();
-          }}
+          onClose={handleCloseModal}
           uiStyle={uiStyle}
           deviceInfo={deviceInfo}
           bugReportState={bugReportState}
@@ -2218,19 +2490,16 @@ export default function App() {
           onResetBugReportError={handleResetBugReportError}
           hwHistory={hwHistory}
           gradeScale={gradeScale}
-          onToggleHomeworkDone={(iso, id) => {
-            const lesson = (eposState.lessonsByDate[iso] || []).find((x) => x.id === id);
-            if (lesson?.homework) handleToggleHomeworkDone(iso, id, lesson.homework);
-          }}
+          onToggleHomeworkDone={handleModalToggleHomeworkDone}
           onAddHomeworkComment={handleAddHomeworkComment}
           onAddHomeworkFile={handleAttachHomeworkFile}
           onDownloadAttachment={handleDownloadAttachment}
           onOpenUrl={handleOpenUrl}
           news={eposState.news}
-          onMarkNewsRead={() => {}}
-          onMarkAllNewsRead={() => {}}
+          onMarkNewsRead={handleMarkNewsRead}
+          onMarkAllNewsRead={handleMarkAllNewsRead}
           chats={eposState.chats}
-          onSendChatMessage={() => showToast('Сообщение отправлено')}
+          onSendChatMessage={handleSendChatMessage}
           activeProfile={activeProfile}
           onShowToast={showToast}
         />
@@ -2238,22 +2507,9 @@ export default function App() {
         <UpdateModal
           updateState={updateState}
           uiStyle={uiStyle}
-          onInstall={() => {
-            if (nativeBridge && typeof nativeBridge.startApkUpdate === 'function') {
-              nativeBridge.startApkUpdate();
-            }
-          }}
-          onSkip={() => {
-            setUpdateState((prev) => (prev ? { ...prev, dismissedThisLaunch: true } : prev));
-            if (nativeBridge && typeof nativeBridge.skipApkUpdate === 'function') {
-              nativeBridge.skipApkUpdate();
-            }
-          }}
-          onRetryInstall={() => {
-            if (nativeBridge && typeof nativeBridge.retryApkInstall === 'function') {
-              nativeBridge.retryApkInstall();
-            }
-          }}
+          onInstall={handleUpdateInstall}
+          onSkip={handleUpdateSkip}
+          onRetryInstall={handleUpdateRetryInstall}
         />
 
         <div
@@ -2270,7 +2526,7 @@ export default function App() {
           <button
             type="button"
             className="beta-splash-fab"
-            onClick={() => setSplashPreviewOpen(true)}
+            onClick={handleOpenSplashPreview}
             aria-label="Экран загрузки"
           >
             <span
@@ -2289,7 +2545,9 @@ export default function App() {
         )}
 
         {isBrowserBetaPreview && splashPreviewOpen && (
-          <SplashPreview onClose={() => setSplashPreviewOpen(false)} />
+          <Suspense fallback={null}>
+            <SplashPreview onClose={handleCloseSplashPreview} />
+          </Suspense>
         )}
 
         {!nativeBridge && (

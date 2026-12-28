@@ -1,6 +1,6 @@
 :root {
-  --font-sans: 'Golos Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-sans: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  --font-mono: ui-monospace, 'Roboto Mono', SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Style 1: ЭПОС Эфир (Warm Utilitarian Paper + Perm Pine Emerald) */
   --bg-desktop: #ECEAE3;
@@ -552,6 +552,7 @@ button:not(:disabled):active {
   align-items: flex-end;
   justify-content: center;
   z-index: 40;
+  contain: layout style paint;
   animation: fadeIn 150ms ease-out;
 }
 
@@ -749,11 +750,15 @@ button:not(:disabled):active {
   margin: 0 !important;
   flex: none !important;
   contain: layout style paint;
+  visibility: visible;
+  pointer-events: auto;
   opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
   z-index: 0;
   transform: translate3d(0, 0, 0);
+}
+
+.epos-tab-pane:not(.is-active):not(.is-exiting-next):not(.is-exiting-prev) {
+  transform: translate3d(-200%, 0, 0);
 }
 
 .epos-tab-pane > * {
@@ -762,9 +767,8 @@ button:not(:disabled):active {
 
 .epos-tab-pane.is-active {
   opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
   z-index: 2;
+  transform: translate3d(0, 0, 0);
 }
 
 .epos-tab-pane.is-active.is-entering-next {
@@ -778,19 +782,29 @@ button:not(:disabled):active {
 }
 
 .epos-tab-pane.is-exiting-next {
-  visibility: visible;
-  pointer-events: none;
   z-index: 1;
   will-change: transform, opacity;
   animation: epos-pane-out-next 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .epos-tab-pane.is-exiting-prev {
-  visibility: visible;
-  pointer-events: none;
   z-index: 1;
   will-change: transform, opacity;
   animation: epos-pane-out-prev 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Pause offscreen continuous animations inside inactive panes (zero universal * selector) */
+.epos-tab-pane:not(.is-active) .m3-wavy-svg,
+.epos-tab-pane:not(.is-active) .m3-loader-svg,
+.epos-tab-pane:not(.is-active) .px-live-dot,
+.epos-tab-pane:not(.is-active) .px-break-dot,
+.epos-tab-pane:not(.is-active) .gf-progress-flow::after,
+.epos-tab-pane:not(.is-active) .gf-sheen-sweep,
+.epos-tab-pane:not(.is-active) .gf-live-pulse,
+.epos-tab-pane:not(.is-active) .gf-break-pulse,
+.epos-tab-pane:not(.is-active) .epos-skeleton-pulse {
+  animation-play-state: paused !important;
+  will-change: auto !important;
 }
 
 @keyframes epos-pane-in-next {

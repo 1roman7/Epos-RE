@@ -1,6 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import { formatMarkValue, getGradeClass } from '../utils/gradeFormat';
-import HomeworkDraftComposer from './HomeworkDraftComposer';
+import React, { memo, useEffect, useState } from 'react';
 import { IconCheck, IconClose, IconDownload, IconPaperclip } from './Icons';
 import { M3ExpressiveLoader } from './PixelExpressive';
 
@@ -45,9 +43,9 @@ function formatDeviceDiagnosticsLine(deviceInfo, uiStyle) {
     : sdkInt > 0
       ? `Android SDK ${sdkInt}`
       : 'Web';
-  const appVerRaw = String(d.appVersionName || '1.6.0-v31').trim().replace(/^v/i, '');
-  const appVerLabel = `v${appVerRaw || '1.6.0-v31'}`;
-  const hotUiVer = Number(d.hotUiVersion || 31);
+  const appVerRaw = String(d.appVersionName || '1.6.0-v32').trim().replace(/^v/i, '');
+  const appVerLabel = `v${appVerRaw || '1.6.0-v32'}`;
+  const hotUiVer = Number(d.hotUiVersion || 32);
   const styleLabel = String(uiStyle || d.uiStyle || 'pixel').trim();
   return [deviceName, osLabel, appVerLabel, `UI v${hotUiVer}`, styleLabel].filter(Boolean).join(' · ');
 }
@@ -70,7 +68,7 @@ function formatHistoryDate(rawIso, includeDow = true) {
   return `${base}, ${HISTORY_DOW_SHORT[dt.getDay()]}`;
 }
 
-export default function Modals({
+const Modals = memo(function Modals({
   modal,
   onClose,
   uiStyle = 'pixel',
@@ -79,10 +77,6 @@ export default function Modals({
   onSubmitBugReport = null,
   onResetBugReportError = null,
   hwHistory = null,
-  gradeScale,
-  onToggleHomeworkDone,
-  onAddHomeworkComment,
-  onAddHomeworkFile,
   onDownloadAttachment,
   onOpenUrl,
   news,
@@ -93,14 +87,10 @@ export default function Modals({
   activeProfile,
   onShowToast,
 }) {
-  const [lessonTab, setLessonTab] = useState('main'); // 'main' | 'history'
-  const [commentText, setCommentText] = useState('');
-
   const [notifTab, setNotifTab] = useState('news'); // 'news' | 'chats'
   const [activeChatId, setActiveChatId] = useState(null);
   const [chatInput, setChatInput] = useState('');
 
-  const [quizAnswer, setQuizAnswer] = useState(null);
   const [codeWord, setCodeWord] = useState(() => String(Math.floor(100000 + Math.random() * 900000)));
   const [bugCategory, setBugCategory] = useState(BUG_CATEGORIES[0]);
   const [bugTitle, setBugTitle] = useState('');
@@ -123,12 +113,13 @@ export default function Modals({
     setInvalidLinkIndices([]);
   }, [submittedToken]);
 
+  const modalType = modal?.type || '';
   useEffect(() => {
-    if (modal?.type === 'support') {
-      setBugValidationError('');
-      setInvalidLinkIndices([]);
-    }
-  }, [modal?.type]);
+    setActiveChatId(null);
+    setChatInput('');
+    setBugValidationError('');
+    setInvalidLinkIndices([]);
+  }, [modalType]);
 
   const handleAttachmentClick = (rawFile) => {
     const file =
@@ -154,240 +145,17 @@ export default function Modals({
   if (!modal) return null;
 
   const closeAndReset = () => {
-    setLessonTab('main');
     setActiveChatId(null);
-    setQuizAnswer(null);
+    setChatInput('');
     setBugValidationError('');
     setInvalidLinkIndices([]);
     if (onResetBugReportError) onResetBugReportError();
     onClose();
   };
 
-  const modalTitle =
-    modal.type === 'lesson'
-      ? modal.lesson.subject
-      : modal.type === 'homeworkHistory'
-        ? (modal.lesson?.subject || hwHistory?.subjectName || 'История ДЗ')
-        : modal.type === 'notifications'
-          ? (activeChatId ? 'Чат' : 'Уведомления и чаты')
-          : modal.type === 'material'
-            ? modal.material.title
-            : modal.type === 'qr'
-              ? 'Электронный пропуск СКУД'
-              : modal.type === 'voice'
-                ? 'Алиса и Маруся · Кодовое слово'
-                : modal.type === 'support'
-                  ? 'Сообщить об ошибке'
-                  : modal.type === 'styleInfo'
-                    ? `Оформление: ${modal.styleItem.name}`
-                    : '';
-
-  const modalSubtitle =
-    modal.type === 'lesson'
-      ? `${modal.dayMeta.num} ${modal.dayMeta.month} · ${modal.lesson.timeStart}–${modal.lesson.timeEnd} · ${modal.lesson.room}`
-      : modal.type === 'homeworkHistory'
-        ? `История домашнего задания${hwHistory?.loading ? ' · синхронизация...' : ` · ${(hwHistory?.items || modal.items || []).length} зап.`}`
-        : undefined;
-
   const sheetBody = (
     <>
-          {/* 1. LESSON DETAIL */}
-          {modal.type === 'lesson' && (() => {
-            const lesson = modal.lesson;
-            return (
-              <>
-                <div className="segmented">
-                  <button className={`seg-btn ${lessonTab === 'main' ? 'active' : ''}`} onClick={() => setLessonTab('main')}>
-                    Урок и ДЗ
-                  </button>
-                  <button className={`seg-btn ${lessonTab === 'history' ? 'active' : ''}`} onClick={() => setLessonTab('history')}>
-                    История ДЗ ({lesson.homework?.history?.length || 0})
-                  </button>
-                </div>
-
-                {lessonTab === 'main' ? (
-                  <>
-                    {(lesson.topic || lesson.teacher || lesson.lessonFormatLabel || lesson.vkCallUrl) && (
-                      <div style={{ padding: 11, borderRadius: 12, background: 'var(--bg-surface-muted)', fontSize: 13, lineHeight: 1.45, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-                        {lesson.lessonFormatLabel && (
-                          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#0891B2', marginBottom: 4 }}>
-                            Формат: {lesson.lessonFormatLabel}
-                          </div>
-                        )}
-                        {lesson.topic && (
-                          <>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Тема урока</div>
-                            <div style={{ fontWeight: 600, marginTop: 2 }}>{lesson.topic}</div>
-                          </>
-                        )}
-                        {lesson.teacher && (
-                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: lesson.topic ? 5 : 0 }}>
-                            Преподаватель: {lesson.teacher}
-                          </div>
-                        )}
-                        {lesson.vkCallUrl && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenUrl && onOpenUrl(lesson.vkCallUrl)}
-                            style={{ marginTop: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(6, 182, 212, 0.14)', color: '#0891B2', fontSize: 12, fontWeight: 700 }}
-                          >
-                            Подключиться к видеозвонку
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {lesson.grades && lesson.grades.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div className="section-label" style={{ margin: 0 }}>Оценки за урок</div>
-                        {lesson.grades.map((g) => (
-                          <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 10, borderRadius: 11, border: '1px solid var(--border-hairline)' }}>
-                            <span className={`grade-pill ${getGradeClass(g.val)}`}>
-                              {formatMarkValue(g, gradeScale)}
-                              {g.weight > 1 && <span className="grade-weight">×{g.weight}</span>}
-                            </span>
-                            <div style={{ fontSize: 12.5 }}>
-                              <div style={{ fontWeight: 600 }}>{g.form} (вес ×{g.weight})</div>
-                              {g.comment && <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{g.comment}</div>}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {lesson.homework ? (() => {
-                      const hw = lesson.homework;
-                      const hwText = hw.text ? String(hw.text).trim() : '';
-                      const hasHwText = Boolean(hwText);
-                      const attachments = hw.attachments || [];
-                      return (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <div className="section-label" style={{ margin: 0 }}>Домашнее задание</div>
-                            <button
-                              type="button"
-                              onClick={() => onToggleHomeworkDone(modal.dayMeta.iso, lesson.id)}
-                              className="chip-btn"
-                              style={{
-                                background: hw.done ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                                color: hw.done ? 'var(--accent-text)' : 'var(--text-primary)',
-                                borderColor: hw.done ? 'var(--accent)' : 'var(--border-strong)',
-                                fontWeight: 600,
-                              }}
-                            >
-                              {hw.done ? '✓ Выполнено' : 'Отметить выполненным'}
-                            </button>
-                          </div>
-
-                          {hasHwText && (
-                            <div style={{ padding: 11, borderRadius: 12, border: '1px solid var(--border-hairline)', fontSize: 13.5, lineHeight: 1.45 }}>
-                              {hw.text}
-                            </div>
-                          )}
-
-                          {/* Attachments + Multi-File Draft Composer */}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, maxWidth: '100%' }}>
-                            {attachments.length > 0 && (
-                              <>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: hasHwText ? 11.5 : 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                  <IconPaperclip size={12} />
-                                  <span>Файлы к заданию{attachments.length > 1 ? ` (${attachments.length})` : ''}</span>
-                                </div>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', minWidth: 0, maxWidth: '100%' }}>
-                                  {attachments.map((rawFile, idx) => {
-                                    const fileObj =
-                                      typeof rawFile === 'string'
-                                        ? { id: rawFile, name: rawFile, url: '', isExternal: false }
-                                        : rawFile;
-                                    const label = fileObj?.name || `Файл ${idx + 1}`;
-                                    const isExt = Boolean(fileObj?.isExternal);
-                                    return (
-                                      <button
-                                        key={fileObj?.id || idx}
-                                        type="button"
-                                        className="chip-btn"
-                                        style={{ fontSize: 11.5, minWidth: 0, maxWidth: '100%' }}
-                                        onClick={() => handleAttachmentClick(fileObj)}
-                                      >
-                                        <IconPaperclip size={12} />
-                                        <span style={{ minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                          {label}
-                                        </span>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 10.5, fontWeight: 700, color: 'var(--accent-text)', flexShrink: 0 }}>
-                                          {!isExt && <IconDownload size={11} />}
-                                          <span>{isExt ? 'Открыть' : 'Скачать'}</span>
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </>
-                            )}
-                            <HomeworkDraftComposer
-                              hw={hw}
-                              dayIso={modal.dayMeta?.iso}
-                              variant={uiStyle}
-                              isModal
-                              onAttachFallback={onAddHomeworkFile}
-                            />
-                          </div>
-
-                          {/* Comments */}
-                          {(hw.comments || hw.studentComments || []).length > 0 && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                              {(hw.comments || hw.studentComments || []).map((c, idx) => (
-                                <div key={idx} style={{ padding: '7px 10px', borderRadius: 9, background: 'var(--bg-surface-muted)', fontSize: 12.5 }}>
-                                  <strong>{c?.author || 'Комментарий'}:</strong> {typeof c === 'string' ? c : c?.text}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              if (!commentText.trim()) return;
-                              onAddHomeworkComment(hw, commentText.trim());
-                              setCommentText('');
-                            }}
-                            style={{ display: 'flex', gap: 6 }}
-                          >
-                            <input
-                              type="text"
-                              placeholder="Заметка или комментарий учителю..."
-                              value={commentText}
-                              onChange={(e) => setCommentText(e.target.value)}
-                              style={{ flex: 1, padding: '8px 10px', borderRadius: 10, border: '1px solid var(--border-strong)', fontSize: 13.5 }}
-                            />
-                            <button type="submit" className="primary-btn" style={{ width: 'auto', padding: '8px 14px' }}>
-                              Отправить
-                            </button>
-                          </form>
-                        </div>
-                      );
-                    })() : (
-                      <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Домашнее задание не задано.</div>
-                    )}
-                  </>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {(lesson.homework?.history || []).length === 0 ? (
-                      <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Предыдущих заданий по предмету нет.</div>
-                    ) : (
-                      lesson.homework.history.map((h, i) => (
-                        <div key={i} style={{ padding: 10, borderRadius: 10, border: '1px solid var(--border-hairline)', fontSize: 13 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)' }}>{h.date}</div>
-                          <div style={{ marginTop: 2 }}>{h.task}</div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-
-          {/* 1B. HOMEWORK HISTORY */}
+          {/* 1. HOMEWORK HISTORY */}
           {modal.type === 'homeworkHistory' && (() => {
             const styleKey = uiStyle === 'guofeng' ? 'guofeng' : 'pixel';
             const items = Array.isArray(hwHistory?.items) ? hwHistory.items : Array.isArray(modal.items) ? modal.items : [];
@@ -903,8 +671,8 @@ export default function Modals({
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)' }}>
-                          <span style={{ fontWeight: 700, color: n.unread ? 'var(--accent-text)' : 'var(--text-secondary)' }}>{n.category}</span>
-                          <span>{n.time}</span>
+                          <span style={{ fontWeight: 700, color: n.unread ? 'var(--accent-text)' : 'var(--text-secondary)' }}>{n.category || 'Объявление'}</span>
+                          <span>{n.time || n.date || ''}</span>
                         </div>
                         <div style={{ fontSize: 13.5, fontWeight: 700 }}>{n.title}</div>
                         <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.38 }}>{n.body}</div>
@@ -965,7 +733,7 @@ export default function Modals({
                       >
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 13.5, fontWeight: 700 }}>{c.title}</div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.subtitle}</div>
+                          {c.subtitle && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{c.subtitle}</div>}
                           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {last?.text}
                           </div>
@@ -983,81 +751,7 @@ export default function Modals({
             );
           })()}
 
-          {/* 3. MATERIAL PREVIEW / QUIZ */}
-          {modal.type === 'material' && (
-            <>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                {modal.material.author} · {modal.material.grade} · {modal.material.type}
-              </div>
-              <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg-surface-muted)', fontSize: 13.5, lineHeight: 1.5 }}>
-                {modal.material.excerpt}
-              </div>
-
-              {modal.material.chapters && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="section-label" style={{ margin: 0 }}>Оглавление</div>
-                  {modal.material.chapters.map((ch, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => onShowToast(`Открыт раздел: ${ch}`)}
-                      style={{
-                        padding: '9px 11px',
-                        borderRadius: 10,
-                        border: '1px solid var(--border-hairline)',
-                        textAlign: 'left',
-                        fontSize: 13,
-                        fontWeight: 600,
-                      }}
-                    >
-                      {ch}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {modal.material.quizSample && (
-                <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border-strong)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-text)' }}>Мини-проверка задания № 1</div>
-                  <div className="mono" style={{ fontSize: 12.5 }}>{modal.material.quizSample.q}</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                    {modal.material.quizSample.options.map((opt, idx) => {
-                      const picked = quizAnswer === idx;
-                      const correct = idx === modal.material.quizSample.answer;
-                      let bg = 'var(--bg-surface-muted)';
-                      if (quizAnswer != null && picked) {
-                        bg = correct ? 'var(--green-soft)' : 'var(--red-soft)';
-                      }
-                      return (
-                        <button
-                          key={opt}
-                          onClick={() => setQuizAnswer(idx)}
-                          style={{
-                            padding: '9px 10px',
-                            borderRadius: 10,
-                            border: '1px solid var(--border-hairline)',
-                            background: bg,
-                            fontWeight: 700,
-                            fontSize: 13,
-                          }}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {quizAnswer != null && (
-                    <div style={{ fontSize: 12.5, fontWeight: 600, color: quizAnswer === modal.material.quizSample.answer ? 'var(--green-text)' : 'var(--red-text)' }}>
-                      {quizAnswer === modal.material.quizSample.answer
-                        ? 'Верно! Итерации: 1 + 2 + 3 + 4 = 10.'
-                        : 'Попробуйте ещё раз: сложите числа от 1 до 4.'}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-
-          {/* 4. QR PASS */}
+          {/* 3. QR PASS */}
           {modal.type === 'qr' && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '8px 0' }}>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', textAlign: 'center' }}>
@@ -1091,9 +785,32 @@ export default function Modals({
               <div style={{ display: 'flex', gap: 8, width: '100%' }}>
                 <button
                   className="secondary-btn"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(codeWord);
-                    onShowToast(`Код ${codeWord} скопирован`);
+                  onClick={async () => {
+                    let copied = false;
+                    try {
+                      if (navigator?.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(codeWord);
+                        copied = true;
+                      }
+                    } catch (_) {}
+                    if (!copied) {
+                      try {
+                        const ta = document.createElement('textarea');
+                        ta.value = codeWord;
+                        ta.setAttribute('readonly', '');
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        copied = Boolean(document.execCommand && document.execCommand('copy'));
+                        document.body.removeChild(ta);
+                      } catch (_) {
+                        copied = false;
+                      }
+                    }
+                    if (onShowToast) {
+                      onShowToast(copied ? `Код ${codeWord} скопирован` : 'Не удалось скопировать код');
+                    }
                   }}
                 >
                   Скопировать
@@ -1220,23 +937,29 @@ export default function Modals({
               };
 
               const handleCopyDiag = async () => {
+                let copied = false;
                 try {
                   if (navigator?.clipboard?.writeText) {
                     await navigator.clipboard.writeText(deviceLine);
-                  } else {
+                    copied = true;
+                  }
+                } catch (_) {}
+                if (!copied) {
+                  try {
                     const ta = document.createElement('textarea');
                     ta.value = deviceLine;
+                    ta.setAttribute('readonly', '');
                     ta.style.position = 'fixed';
                     ta.style.opacity = '0';
                     document.body.appendChild(ta);
                     ta.select();
-                    document.execCommand('copy');
+                    copied = Boolean(document.execCommand && document.execCommand('copy'));
                     document.body.removeChild(ta);
+                  } catch (_) {
+                    copied = false;
                   }
-                  onShowToast && onShowToast('Диагностика скопирована');
-                } catch (_) {
-                  onShowToast && onShowToast('Не удалось скопировать');
                 }
+                onShowToast && onShowToast(copied ? 'Диагностика скопирована' : 'Не удалось скопировать');
               };
 
               return (
@@ -1729,20 +1452,6 @@ export default function Modals({
               </form>
             );
           })()}
-
-          {/* 7. STYLE INFO */}
-          {modal.type === 'styleInfo' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 13.5, lineHeight: 1.5 }}>
-                {modal.styleItem.active
-                  ? 'Стиль «Нефрит и Киноварь» сейчас активен. После утверждения этого стиля будут добавлены остальные варианты оформления в настройки ЭПОС.'
-                  : `Слот «${modal.styleItem.name}» будет добавлен после утверждения текущего стиля.`}
-              </div>
-              <button className="primary-btn" onClick={closeAndReset}>
-                Понятно
-              </button>
-            </div>
-          )}
     </>
   );
 
@@ -1759,20 +1468,12 @@ export default function Modals({
               className={modal.type === 'homeworkHistory' && uiStyle === 'guofeng' ? 'gf-serif' : undefined}
               style={{ fontSize: modal.type === 'homeworkHistory' && uiStyle === 'guofeng' ? 18 : 15.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
             >
-              {modal.type === 'lesson' && modal.lesson.subject}
               {modal.type === 'homeworkHistory' && (modal.lesson?.subject || hwHistory?.subjectName || 'История ДЗ')}
               {modal.type === 'notifications' && (activeChatId ? 'Чат' : 'Уведомления и чаты')}
-              {modal.type === 'material' && modal.material.title}
               {modal.type === 'qr' && 'Электронный пропуск СКУД'}
               {modal.type === 'voice' && 'Алиса и Маруся · Кодовое слово'}
               {modal.type === 'support' && 'Сообщить об ошибке'}
-              {modal.type === 'styleInfo' && `Оформление: ${modal.styleItem.name}`}
             </div>
-            {modal.type === 'lesson' && (
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                {modal.dayMeta.num} {modal.dayMeta.month} · {modal.lesson.timeStart}–{modal.lesson.timeEnd} · {modal.lesson.room}
-              </div>
-            )}
             {modal.type === 'homeworkHistory' && (
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                 История домашнего задания
@@ -1792,4 +1493,6 @@ export default function Modals({
       </div>
     </div>
   );
-}
+});
+
+export default Modals;

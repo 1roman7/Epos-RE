@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildMonthGrid, EDU_TYPES, getTodayIso } from '../data/eposConstants';
+import { createPortal } from 'react-dom';
+import { buildMonthGrid, DEFAULT_ATTENDANCE_REASONS, EDU_TYPES, getTodayIso } from '../data/eposConstants';
 import {
   calcWeightedAverage,
   formatMarkValue,
@@ -192,6 +193,8 @@ export const PixelNavIcon = ({ id }) => {
 export const PixelHeaderBar = memo(function PixelHeaderBar({
   pageTitle,
   activeProfile,
+  todayLessons,
+  isSpo = false,
   currentLesson,
   liveState,
   isSyncing = false,
@@ -199,8 +202,17 @@ export const PixelHeaderBar = memo(function PixelHeaderBar({
   onOpenNotifications,
   onOpenProfile,
 }) {
-  const activeLesson = liveState ? (liveState.phase === 'lesson' ? liveState.currentLesson : null) : currentLesson;
-  const activeBreak = liveState?.phase === 'break' ? liveState.currentBreak : null;
+  const useLocalLive = Array.isArray(todayLessons) && liveState == null;
+  const nowMinutes = useNowMinutes(useLocalLive ? 15000 : 0, useLocalLive);
+  const computedLiveState = useMemo(() => {
+    if (!useLocalLive) return null;
+    return computeScheduleLiveState(todayLessons, nowMinutes, true, Boolean(isSpo));
+  }, [useLocalLive, todayLessons, nowMinutes, isSpo]);
+  const effectiveLiveState = liveState ?? computedLiveState;
+  const activeLesson = effectiveLiveState
+    ? (effectiveLiveState.phase === 'lesson' ? effectiveLiveState.currentLesson : null)
+    : currentLesson;
+  const activeBreak = effectiveLiveState?.phase === 'break' ? effectiveLiveState.currentBreak : null;
 
   return (
     <header className="px-header">
@@ -505,8 +517,18 @@ export const PixelDiaryView = memo(function PixelDiaryView({
   const handledFocusSeqRef = useRef(0);
   const spotlightScrollRafRef = useRef(0);
 
-  const internalNowMinutes = useNowMinutes(nowMinutesProp == null ? 15000 : 0);
+  const useInternalClock = nowMinutesProp == null;
+  const internalNowMinutes = useNowMinutes(useInternalClock ? 15000 : 0, useInternalClock && isTabActive);
   const nowMinutes = nowMinutesProp ?? internalNowMinutes;
+
+  const prevTodayIsoRef = useRef(todayIso);
+  useEffect(() => {
+    if (prevTodayIsoRef.current !== todayIso) {
+      const prevToday = prevTodayIsoRef.current;
+      prevTodayIsoRef.current = todayIso;
+      setSelectedIso((prev) => (prev === prevToday ? todayIso : prev));
+    }
+  }, [todayIso]);
 
   const curWeek = weeks.find((w) => w.id === `w${weekOffset}`) || weeks[1] || weeks[0];
   const dayMeta = curWeek.days.find((d) => d.iso === selectedIso) || curWeek.days[0];
@@ -576,7 +598,13 @@ export const PixelDiaryView = memo(function PixelDiaryView({
     if (handledFocusSeqRef.current === focusTarget.seq) return undefined;
     const targetDate = focusTarget.dateIso || todayIso;
     if (dayMeta.iso !== targetDate) return undefined;
-    if (rawLessons.length === 0) return undefined;
+    if (rawLessons.length === 0) {
+      if (!isSyncing) {
+        handledFocusSeqRef.current = focusTarget.seq;
+        onClearFocusTarget && onClearFocusTarget();
+      }
+      return undefined;
+    }
 
     const matched = findLessonMatchForFocusTarget(rawLessons, focusTarget);
     if (!matched) {
@@ -585,6 +613,21 @@ export const PixelDiaryView = memo(function PixelDiaryView({
         onClearFocusTarget && onClearFocusTarget();
       }
       return undefined;
+    }
+
+    const targetMark = String(focusTarget.mark ?? '').trim();
+    if (targetMark && isSyncing) {
+      const hasExpectedMark =
+        Array.isArray(matched.lesson?.grades) &&
+        matched.lesson.grades.some(
+          (g) =>
+            String(g?.val ?? '') === targetMark ||
+            String(g?.orig ?? '') === targetMark ||
+            String(g?.original ?? '') === targetMark
+        );
+      if (!hasExpectedMark) {
+        return undefined;
+      }
     }
 
     const matchedKey = matched.lesson.id ?? matched.index;
@@ -596,9 +639,24 @@ export const PixelDiaryView = memo(function PixelDiaryView({
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         const selector = `[data-lesson-dom-id="${String(matchedKey).replace(/"/g, '\\"')}"]`;
-        const el = document.querySelector(selector);
-        if (el && typeof el.scrollIntoView === 'function') {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const el = document.querySelector(`.px-scroll ${selector}`) || document.querySelector(selector);
+        if (el) {
+          const scroller = el.closest('.px-scroll');
+          if (scroller) {
+            const elRect = el.getBoundingClientRect();
+            const scRect = scroller.getBoundingClientRect();
+            const targetTop = Math.max(
+              0,
+              scroller.scrollTop + (elRect.top - scRect.top) - Math.max(12, (scRect.height - elRect.height) / 3)
+            );
+            if (typeof scroller.scrollTo === 'function') {
+              scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+              scroller.scrollTop = targetTop;
+            }
+          } else if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
         }
         handledFocusSeqRef.current = focusTarget.seq;
         onClearFocusTarget && onClearFocusTarget();
@@ -629,6 +687,16 @@ export const PixelDiaryView = memo(function PixelDiaryView({
     setSelectedIso(iso);
     setExpandedLessonId(null);
     if (onSelectDay) onSelectDay(iso);
+  };
+
+  const handleJumpToday = () => {
+    if (weekOffset !== 0) {
+      setSelectedIso(todayIso);
+      setExpandedLessonId(null);
+      onChangeWeekOffset(0);
+    } else {
+      handleSelectDay(todayIso);
+    }
   };
 
   const handleSwitchWeek = (nextOffset) => {
@@ -725,10 +793,6 @@ export const PixelDiaryView = memo(function PixelDiaryView({
     };
   }, [rawLessons.length, hasPairs, dayMeta.isToday, liveState, dayProgress]);
 
-  const nyProgressPct = dayProgress.total > 0
-    ? Math.max(0, Math.min(100, Math.round((dayProgress.progressValue / Math.max(1, dayProgress.total)) * 100)))
-    : 0;
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, width: '100%' }}>
       {newYearTheme ? (
@@ -742,8 +806,7 @@ export const PixelDiaryView = memo(function PixelDiaryView({
               className="ny-date-trigger"
               onClick={() => {
                 if (selectedIso !== todayIso || weekOffset !== 0) {
-                  if (weekOffset !== 0) handleSwitchWeek(0);
-                  handleSelectDay(todayIso);
+                  handleJumpToday();
                 } else if (onRefresh) {
                   onRefresh();
                 }
@@ -790,10 +853,7 @@ export const PixelDiaryView = memo(function PixelDiaryView({
               <button
                 type="button"
                 className="ny-today-chip"
-                onClick={() => {
-                  if (weekOffset !== 0) handleSwitchWeek(0);
-                  handleSelectDay(todayIso);
-                }}
+                onClick={handleJumpToday}
               >
                 Сегодня
               </button>
@@ -889,10 +949,7 @@ export const PixelDiaryView = memo(function PixelDiaryView({
                   type="button"
                   className="px-pill-btn active"
                   style={{ padding: '7px 12px', fontSize: 12 }}
-                  onClick={() => {
-                    if (weekOffset !== 0) handleSwitchWeek(0);
-                    handleSelectDay(todayIso);
-                  }}
+                  onClick={handleJumpToday}
                 >
                   Сегодня
                 </button>
@@ -1199,17 +1256,30 @@ export const PixelDiaryView = memo(function PixelDiaryView({
 });
 
 /* ---------------- 2. GOOGLE PIXEL MARKS (BENTO + CHART + SIMULATOR) ---------------- */
-export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, finalMarks, gradeScale, onOpenGradeToast }) {
+export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, finalMarks, gradeScale, onOpenGradeToast, studentId = '' }) {
   const [subTab, setSubTab] = useState('all');
   const [periodIdx, setPeriodIdx] = useState(0);
   const [sortMode, setSortMode] = useState('alpha');
   const [expanded, setExpanded] = useState(null);
   const [whatIf, setWhatIf] = useState({});
 
-  const period = marksByPeriod[periodIdx] || marksByPeriod[0] || { label: 'Период', subjects: [] };
+  useEffect(() => {
+    setPeriodIdx((prev) => {
+      if (!Array.isArray(marksByPeriod) || marksByPeriod.length === 0) return 0;
+      return prev >= marksByPeriod.length || prev < 0 ? 0 : prev;
+    });
+  }, [marksByPeriod?.length]);
+
+  useEffect(() => {
+    setExpanded(null);
+  }, [studentId]);
+
+  const activePeriod = marksByPeriod[periodIdx] || marksByPeriod[0] || { label: 'Период', subjects: [] };
+  const periodKey = `${studentId}:${activePeriod?.id || periodIdx}`;
   const subjects = useMemo(() => {
-    const list = (period.subjects || []).map((sub) => {
-      const sim = whatIf[sub.subject] || [];
+    const list = (activePeriod.subjects || []).map((sub) => {
+      const whatIfKey = `${periodKey}:${sub.subject}`;
+      const sim = whatIf[whatIfKey] || [];
       const simEntries = sim.map((v, i) => ({
         id: `sim-${i}`,
         val: v,
@@ -1223,7 +1293,7 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
       const avg = calcWeightedAverage(merged, gradeScale);
       const fiveAvg = calcWeightedAverage(merged, 'five');
       const needFive = merged.length > 0 ? howManyFivesNeeded(merged, 4.5) : 0;
-      return { ...sub, avg, fiveAvg, merged, needFive, simCount: sim.length };
+      return { ...sub, whatIfKey, avg, fiveAvg, merged, needFive, simCount: sim.length };
     });
 
     if (sortMode === 'desc') {
@@ -1233,17 +1303,17 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
       return [...list].sort((a, b) => (a.fiveAvg ?? 99) - (b.fiveAvg ?? 99));
     }
     return list;
-  }, [period, whatIf, gradeScale, sortMode]);
+  }, [activePeriod, periodKey, whatIf, gradeScale, sortMode]);
 
-  const allVals = (period.subjects || []).flatMap((s) => s.marks || []);
+  const allVals = useMemo(() => (activePeriod.subjects || []).flatMap((s) => s.marks || []), [activePeriod]);
   const overallAvg = calcWeightedAverage(allVals, gradeScale);
   const overallFive = calcWeightedAverage(allVals, 'five');
   const maxForScale = gradeScale === 'hundred' ? 100 : 5;
   const formattedOverall =
     overallAvg != null ? (gradeScale === 'hundred' ? Math.round(overallAvg) : overallAvg.toFixed(2)) : '—';
 
-  const addSim = (subjName, val) => {
-    setWhatIf((prev) => ({ ...prev, [subjName]: [...(prev[subjName] || []), val] }));
+  const addSim = (simKey, val) => {
+    setWhatIf((prev) => ({ ...prev, [simKey]: [...(prev[simKey] || []), val] }));
   };
 
   return (
@@ -1306,7 +1376,7 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
                       ? 'Отличный темп'
                       : overallFive != null && overallFive >= 3.5
                         ? 'Хороший уровень'
-                        : period.label}
+                        : activePeriod.label}
                   </div>
                 </div>
               </div>
@@ -1355,7 +1425,7 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
                     ? gradeScale === 'hundred'
                       ? Math.round(sub.avg)
                       : sub.avg.toFixed(2)
-                    : sub.avgFive || '—';
+                    : (gradeScale === 'hundred' ? sub.avgHundred : sub.avgFive) || '—';
                 const pct = sub.fiveAvg != null ? Math.min(100, Math.max(4, ((sub.fiveAvg - 2) / 3) * 100)) : 0;
                 return (
                   <div
@@ -1450,7 +1520,7 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
                             {sub.simCount > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setWhatIf((p) => { const n = { ...p }; delete n[sub.subject]; return n; })}
+                                onClick={() => setWhatIf((p) => { const n = { ...p }; delete n[sub.whatIfKey]; return n; })}
                                 style={{ color: 'var(--px-primary)', fontWeight: 700, fontSize: 12, flexShrink: 0 }}
                               >
                                 Сбросить
@@ -1464,7 +1534,7 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
                                 <button
                                   key={v}
                                   type="button"
-                                  onClick={() => addSim(sub.subject, v)}
+                                  onClick={() => addSim(sub.whatIfKey, v)}
                                   className={`px-mark-chip px-display ${pxMarkCls(v)}`}
                                 >
                                   +{v}
@@ -1515,18 +1585,71 @@ export const PixelMarksView = memo(function PixelMarksView({ marksByPeriod, fina
 });
 
 /* ---------------- 3. GOOGLE PIXEL CALENDAR ---------------- */
-export const PixelCalendarView = memo(function PixelCalendarView({ attendanceDays, attendanceReasons, onSaveAbsence, onDeleteAbsence }) {
+export const PixelCalendarView = memo(function PixelCalendarView({
+  attendanceDays,
+  attendanceReasons,
+  onSaveAbsence,
+  onDeleteAbsence,
+  onRegisterBackHandler = null,
+}) {
   const now = new Date();
   const todayIso = getTodayIso();
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [selectedDate, setSelectedDate] = useState(todayIso);
-  const safeReasons = Array.isArray(attendanceReasons) ? attendanceReasons : [];
+  const safeReasons = useMemo(
+    () =>
+      Array.isArray(attendanceReasons) && attendanceReasons.length > 0
+        ? attendanceReasons
+        : DEFAULT_ATTENDANCE_REASONS,
+    [attendanceReasons]
+  );
   const [creating, setCreating] = useState(false);
   const [reasonId, setReasonId] = useState(safeReasons[0]?.id || 1);
   const [absComment, setAbsComment] = useState('');
 
-  const { title, cells } = buildMonthGrid(viewYear, viewMonth);
+  useEffect(() => {
+    if (safeReasons.length === 0) return;
+    setReasonId((prev) =>
+      safeReasons.some((r) => Number(r.id) === Number(prev)) ? prev : safeReasons[0].id
+    );
+  }, [safeReasons]);
+
+  const prevTodayIsoRef = useRef(todayIso);
+  useEffect(() => {
+    if (prevTodayIsoRef.current !== todayIso) {
+      const prevToday = prevTodayIsoRef.current;
+      prevTodayIsoRef.current = todayIso;
+      setSelectedDate((prev) => (prev === prevToday ? todayIso : prev));
+      const [py, pm] = prevToday.split('-').map(Number);
+      const [ny, nm] = todayIso.split('-').map(Number);
+      if (py && pm && ny && nm && (py !== ny || pm !== nm)) {
+        setViewYear((y) => (y === py ? ny : y));
+        setViewMonth((m) => (m === pm - 1 ? nm - 1 : m));
+      }
+    }
+  }, [todayIso]);
+
+  const creatingRef = useRef(creating);
+  creatingRef.current = creating;
+  useEffect(() => {
+    if (typeof onRegisterBackHandler !== 'function') return undefined;
+    const handler = () => {
+      if (!creatingRef.current) return false;
+      setCreating(false);
+      return true;
+    };
+    const unregister = onRegisterBackHandler(handler);
+    return () => {
+      if (typeof unregister === 'function') {
+        unregister();
+      } else {
+        onRegisterBackHandler(null);
+      }
+    };
+  }, [onRegisterBackHandler]);
+
+  const { title, cells } = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
   const dayInfo = attendanceDays[selectedDate];
   const isCurrentMonth = viewYear === now.getFullYear() && viewMonth === now.getMonth();
 
@@ -1671,98 +1794,101 @@ export const PixelCalendarView = memo(function PixelCalendarView({ attendanceDay
         </button>
       </div>
 
-      {/* M3 Expressive Modal Dialog for Absence Notification */}
-      {creating && (
-        <div className="px-modal-backdrop" onClick={() => setCreating(false)}>
-          <div className="px-modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 17, fontWeight: 800 }}>Уведомление об отсутствии</div>
-                <div style={{ fontSize: 12.5, color: 'var(--px-muted)', marginTop: 2 }}>
-                  Дата: {selectedDate.split('-').reverse().join('.')}
+      {/* M3 Expressive Modal Dialog for Absence Notification (portaled above header & dock) */}
+      {creating &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="px-modal-backdrop" onClick={() => setCreating(false)}>
+            <div className="px-modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 17, fontWeight: 800 }}>Уведомление об отсутствии</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--px-muted)', marginTop: 2 }}>
+                    Дата: {selectedDate.split('-').reverse().join('.')}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setCreating(false)}
+                  className="px-pill-btn"
+                  style={{ width: 34, height: 34, padding: 0 }}
+                  aria-label="Закрыть"
+                >
+                  <IconClose size={16} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreating(false)}
-                className="px-pill-btn"
-                style={{ width: 34, height: 34, padding: 0 }}
-                aria-label="Закрыть"
-              >
-                <IconClose size={16} />
-              </button>
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--px-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Причина
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--px-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Причина
+                </div>
+                {safeReasons.map((r) => {
+                  const selected = Number(reasonId) === Number(r.id);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setReasonId(r.id)}
+                      style={{
+                        padding: '10px 13px',
+                        borderRadius: selected ? 999 : 16,
+                        background: selected ? 'var(--px-primary-container)' : 'var(--px-surface)',
+                        color: selected ? 'var(--px-on-primary-container)' : 'var(--px-on-surface)',
+                        border: `1.5px solid ${selected ? 'var(--px-primary)' : 'var(--px-outline)'}`,
+                        textAlign: 'left',
+                        fontSize: 13,
+                        fontWeight: selected ? 700 : 500,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{r.name}</span>
+                      {selected && <span style={{ display: 'inline-flex', flexShrink: 0 }}><IconCheck size={14} /></span>}
+                    </button>
+                  );
+                })}
               </div>
-              {safeReasons.map((r) => {
-                const selected = Number(reasonId) === Number(r.id);
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setReasonId(r.id)}
-                    style={{
-                      padding: '10px 13px',
-                      borderRadius: selected ? 999 : 16,
-                      background: selected ? 'var(--px-primary-container)' : 'var(--px-surface)',
-                      color: selected ? 'var(--px-on-primary-container)' : 'var(--px-on-surface)',
-                      border: `1.5px solid ${selected ? 'var(--px-primary)' : 'var(--px-outline)'}`,
-                      textAlign: 'left',
-                      fontSize: 13,
-                      fontWeight: selected ? 700 : 500,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{r.name}</span>
-                    {selected && <span style={{ display: 'inline-flex', flexShrink: 0 }}><IconCheck size={14} /></span>}
-                  </button>
-                );
-              })}
-            </div>
 
-            <input
-              type="text"
-              placeholder="Комментарий (необязательно)..."
-              value={absComment}
-              onChange={(e) => setAbsComment(e.target.value)}
-              style={{
-                width: '100%',
-                minWidth: 0,
-                padding: '11px 13px',
-                borderRadius: 16,
-                background: 'var(--px-surface)',
-                color: 'var(--px-on-surface)',
-                border: '1px solid var(--px-outline)',
-                fontSize: 13.5,
-              }}
-            />
-
-            <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
-              <button type="button" className="px-tonal-btn" style={{ flex: 1 }} onClick={() => setCreating(false)}>
-                Отмена
-              </button>
-              <button
-                type="button"
-                className="px-primary-btn"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  onSaveAbsence(selectedDate, reasonId, absComment);
-                  setCreating(false);
-                  setAbsComment('');
+              <input
+                type="text"
+                placeholder="Комментарий (необязательно)..."
+                value={absComment}
+                onChange={(e) => setAbsComment(e.target.value)}
+                style={{
+                  width: '100%',
+                  minWidth: 0,
+                  padding: '11px 13px',
+                  borderRadius: 16,
+                  background: 'var(--px-surface)',
+                  color: 'var(--px-on-surface)',
+                  border: '1px solid var(--px-outline)',
+                  fontSize: 13.5,
                 }}
-              >
-                Отправить
-              </button>
+              />
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                <button type="button" className="px-tonal-btn" style={{ flex: 1 }} onClick={() => setCreating(false)}>
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="px-primary-btn"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    onSaveAbsence(selectedDate, reasonId, absComment);
+                    setCreating(false);
+                    setAbsComment('');
+                  }}
+                >
+                  Отправить
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.querySelector('.app-device') || document.body
+        )}
     </div>
   );
 });
@@ -1860,8 +1986,8 @@ export const PixelProfileView = memo(function PixelProfileView({
   const fastBackgroundReady = notificationState ? Boolean(notificationState.fastBackgroundReady) : true;
   const effectiveNotifEnabled = systemGranted && Boolean(notificationsEnabled);
   const isCheckingUpdates = Boolean(updateState?.checking);
-  const currentVersionName = updateState?.currentVersionName || '1.6.0-v31';
-  const activeHotUiVersion = updateState?.activeHotUiVersion || 31;
+  const currentVersionName = updateState?.currentVersionName || '1.6.0-v32';
+  const activeHotUiVersion = updateState?.activeHotUiVersion || 32;
   const manualFeedback = updateState?.manualFeedback ? String(updateState.manualFeedback).trim() : '';
   const lastCheckStatus = String(updateState?.lastCheckStatus || '').toLowerCase();
   const lastFeedbackRef = useRef(manualFeedback);
@@ -2365,7 +2491,18 @@ export const PixelProfileView = memo(function PixelProfileView({
 });
 
 /* ---------------- 6. GOOGLE PIXEL JOURNAL ---------------- */
-export function PixelJournalView({ onShowToast }) {
+export const PixelJournalView = memo(function PixelJournalView({ onShowToast, onOpenUrl = null }) {
+  const handleOpenJournal = () => {
+    const url = 'https://edu-epos.permkrai.ru/';
+    if (typeof onOpenUrl === 'function') {
+      onOpenUrl(url);
+    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (typeof onShowToast === 'function') {
+      onShowToast('Откройте веб-кабинет учителя');
+    }
+  };
+
   return (
     <div className="px-hero-glance" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
@@ -2379,9 +2516,9 @@ export function PixelJournalView({ onShowToast }) {
           <div style={{ fontSize: 12, opacity: 0.8, overflowWrap: 'anywhere' }}>Электронный журнал и отчётность</div>
         </div>
       </div>
-      <button type="button" className="px-primary-btn" onClick={() => onShowToast('Откройте веб-кабинет учителя')}>
+      <button type="button" className="px-primary-btn" onClick={handleOpenJournal}>
         Открыть веб-журнал
       </button>
     </div>
   );
-}
+});

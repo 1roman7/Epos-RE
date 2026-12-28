@@ -6,6 +6,7 @@
 
 # Keep WebView JS bridges and @JavascriptInterface methods
 -keep class ru.epos.fast.MainActivity$EposNativeBridge { *; }
+-keep class ru.epos.fast.MainActivity$EposSplashBridge { *; }
 -keep class ru.epos.fast.RegistrationActivity$RegistrationJsBridge { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
